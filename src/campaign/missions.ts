@@ -96,7 +96,7 @@ export const CAMPAIGN: MissionDef[] = [
     done: ['AWACS', 'Nobody has flown that canyon since the survey crew, and they had a helicopter.'],
   },
   {
-    id: 'harbour-watch', name: 'Harbour Watch', line: 'Scramble: bombers inbound to Meridian', map: 'meridian', time: 'sunset',
+    id: 'harbour-watch', name: 'Harbour Watch', line: 'Scramble: bombers inbound to Meridian', map: 'meridian', time: 'day',
     brief: [
       'Red bombers are coming for the ships in Meridian harbour. You are on alert at the end of the runway.',
       'Get airborne and reach them before they reach the docks. Escorts will try to drag you away. The bombers are what matters.',

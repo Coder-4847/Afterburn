@@ -1889,7 +1889,7 @@ export class Game {
     const fighters = this.combat.fighters;
     const sum = (team: 'blue' | 'red') => fighters.filter((f) => f.team === team).reduce((n, f) => n + f.stats.kills, 0);
     return {
-      title: this.mission ? this.mission.def.name.toUpperCase() : this.mode === 'training' ? 'TRAINING RANGE' : this.mode === 'freeflight' ? 'FREE FLIGHT' : this.mode === 'elimination' ? 'LAST STAND' : this.mode === 'carrier' ? 'CARRIER STRIKE' : 'TEAM DEATHMATCH',
+      title: this.mission ? this.mission.def.name.toUpperCase() : this.mode === 'training' ? 'Training range' : this.mode === 'freeflight' ? 'Free flight' : this.mode === 'elimination' ? 'LAST STAND' : this.mode === 'carrier' ? 'CARRIER STRIKE' : 'Team deathmatch',
       score: m ? m.score : { blue: sum('blue'), red: sum('red') },
       info: m ? (m.cfg.strike ? `CARRIER INTEGRITY   ·   BLUE ${m.score.blue}%   RED ${m.score.red}%${m.remaining !== null ? '   ·   ' + formatClock(m.remaining) : ''}` : m.cfg.lives ? `PILOTS LEFT   ·   3 LIVES EACH${m.remaining !== null ? '   ·   ' + formatClock(m.remaining) : ''}` : `FIRST TO ${m.cfg.scoreLimit}${m.remaining !== null ? '   ·   ' + formatClock(m.remaining) : ''}`) : '',
       rows: fighters.map((f) => ({
@@ -1927,23 +1927,23 @@ export class Game {
     let title: string;
     let goal: string;
     if (this.mode === 'carrier') {
-      title = 'CARRIER STRIKE';
-      goal = `Sink the RED carrier before they sink yours. Lives are unlimited. Launch from your deck (full throttle, the catapult flings you off) or from the air; on the respawn screen press 1 for air, 2 for carrier. Select bombs (${keys('weapon4')}) or rockets (${keys('weapon3')}), then ${keys('cycleTarget')} to pick a ship. Destroyers and submarines screen the carrier with guns and missiles: come in fast and low, throw flares, and leave. Land on your own deck (gear down, close the throttle: the wire catches you) to rearm and repair${s.timeLimit ? '. When ' + s.timeLimit + ' minutes are up, the carrier in better shape wins' : ''}.`;
+      title = 'Carrier strike';
+      goal = `Sink the Red carrier before they sink yours. Lives are unlimited. Launch from your deck (full throttle, the catapult flings you off) or from the air; on the respawn screen press 1 for air, 2 for carrier. Select bombs (${keys('weapon4')}) or rockets (${keys('weapon3')}), then ${keys('cycleTarget')} to pick a ship. Destroyers and submarines screen the carrier with guns and missiles: come in fast and low, throw flares, and leave. Land on your own deck (gear down, close the throttle: the wire catches you) to rearm and repair${s.timeLimit ? '. When ' + s.timeLimit + ' minutes are up, the carrier in better shape wins' : ''}.`;
     } else if (this.mode === 'elimination') {
-      title = 'LAST STAND';
-      goal = `Three lives each. Destroy every pilot on the RED team before they do the same to you${s.timeLimit ? ' (or have more pilots left when ' + s.timeLimit + ' minutes are up)' : ''}. Ejecting (hold ${keys('eject')}) on the ground always saves the life; in the air it is 50/50.`;
+      title = 'Last stand';
+      goal = `Three lives each. Destroy every pilot on the Red team before they do the same to you${s.timeLimit ? ' (or have more pilots left when ' + s.timeLimit + ' minutes are up)' : ''}. Ejecting (hold ${keys('eject')}) on the ground always saves the life; in the air it is 50/50.`;
     } else if (this.mode === 'tdm') {
-      title = 'TEAM DEATHMATCH';
-      goal = `Shoot down the RED team. First side to ${s.scoreLimit} kills wins${s.timeLimit ? ' (or most kills in ' + s.timeLimit + ' min)' : ''}.`;
+      title = 'Team deathmatch';
+      goal = `Shoot down the Red team. First side to ${s.scoreLimit} kills wins${s.timeLimit ? ' (or most kills in ' + s.timeLimit + ' min)' : ''}.`;
     } else if (this.mode === 'training') {
-      title = 'TRAINING RANGE';
+      title = 'Training range';
       goal = 'Balloons dead ahead, a ground-target site and three Red drones. Nothing here is trying to kill you unless you set the drones to hostile.';
     } else {
-      title = 'FREE FLIGHT';
+      title = 'Free flight';
       goal = 'An empty sky. Lower the gear (' + keys('gear') + ') and land on a runway to practise.';
     }
     if (this.briefNote) goal = this.briefNote + ' ' + goal;
-    const find = this.mode === 'carrier' ? 'The Red carrier and its escorts are the red squares on the minimap; the line at the top of the screen gives its range and bearing. Enemy fighters are red markers.' : this.mode === 'tdm' || this.mode === 'elimination' ? 'Red markers on the HUD and the minimap show where the enemy is. The arrow at the screen edge points to the nearest one.' : 'Red markers show enemy aircraft; the minimap (top left) shows everything nearby.';
+    const find = this.mode === 'carrier' ? 'The Red carrier and its escorts are the red squares on the minimap; the line at the top of the screen gives its range and bearing. Enemy fighters are red markers.' : this.mode === 'tdm' || this.mode === 'elimination' ? 'Red markers on the HUD and the minimap show where the enemy is. The arrow at the screen edge points to the nearest one.' : this.mode === 'freeflight' ? 'The minimap (top left) shows every runway.' : 'Red markers show enemy aircraft; the minimap (top left) shows everything nearby.';
     this.briefEl.innerHTML =
       `<b>${title}</b><span>${goal}</span><span>${find}</span>` +
       `<i>${keys('cycleTarget')} pick a target  ·  hold ${keys('fireGun')} cannon  ·  ${keys('fireMissile')} fire missile (let the ring fill first)  ·  ${keys('flares')} flares  ${keys('chaff')} chaff  ·  ${keys('maneuver')} ${MANEUVERS[this.player.def.maneuver].name.toLowerCase()}  ·  ${keys('map')} map</i>`;

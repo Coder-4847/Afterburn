@@ -5,7 +5,7 @@ code. It records what the game is, how the code is organised, every system's cur
 work, how to test things in this environment, what has been done, and what is still open. If you change something significant,
 update the relevant section (and the "Change log" at the bottom) before you finish.
 
-Last updated: 2026-10-14, after changes 17-18 (signature-move glitch fixes + cinematic move camera, then lenient move limits), committed and pushed on user request. Earlier: changes 12-16 (landing fix, signature moves, five AI levels, realistic HUD, title screen, cockpit, rudder, bigger maps).
+Last updated: 2026-12-25, after change 21 (overhaul phase 3). Sections 5.x describe earlier rounds; where change 19-21 differ, the change log wins.
 
 ---
 
@@ -65,10 +65,12 @@ src/
   ai/      Pilot.ts (PilotBrain + strike role)  Skirmish.ts  Drone.ts  Range.ts (training range)
   naval/   ShipModel.ts  Ship.ts  Fleet.ts                (carrier strike)
   modes/   Match.ts
+  campaign/ missions.ts (data)  Mission.ts (runs one)  types.ts
+  ground/  GroundWar.ts
   world/   World.ts  Terrain.ts  Heightmap.ts  Airstrip.ts  Water.ts  Sky.ts  Clouds.ts  NoiseTexture.ts  noise.ts  generators/
   render/  GameRenderer.ts  CameraRig.ts  HangarScene.ts  Particles.ts  PostFX.ts  quality.ts
   ui/      Hud.ts  Cockpit.ts (cockpit instrument panel)  CombatHud.ts  Menus.ts (title screen, setup, pause, settings)  Hangar.ts  Minimap.ts  Scoreboard.ts  palette.ts  style.css
-  audio/   Audio.ts (procedural WebAudio)  Music.ts (procedural score)
+  audio/   Audio.ts (procedural WebAudio)  Engines.ts (own engine layers, flybys)  Music.ts (procedural score)
   data/    tuning.ts  difficulty.ts  weapons.ts  stations.ts  aircraft/*.ts (14 + index)  maps/*.ts (4 + index + types)
 ```
 
@@ -122,6 +124,8 @@ Everything is rebindable in the Controls screen (Esc is fixed). Defaults from `c
 | J (hold ~0.9 s) | eject |
 | V | chase/cockpit camera (cockpit has the instrument panel, 5.10); Z or MMB (hold) look around |
 | M / P (hold) | full map / scoreboard; F3 FPS |
+| N / H | next weapon group / wingman orders, then 1-4 (attack, cover, form, free) |
+| Gamepad | fixed layout, `PAD_BINDINGS` in `core/Input.ts`; menus via `ui/PadNav.ts` |
 | Esc | pause |
 
 On the carrier respawn screen: **1** = next sortie in the air, **2** = from the carrier deck.
@@ -282,10 +286,10 @@ water). Verified: zero lamps over water on all Coral strips.
 - **Title screen** (change 16): `Menus.showMain()` is what the game opens on (state `ready`): AFTER/BURN logo, tagline, a one-line summary of aircraft / mode / map / flight model, and FLY / MISSION / HANGAR / SETTINGS / CONTROLS. `Menus.showLaunch()` is the "mission loaded, click to fly" card shown after `rebuild()`; `showReady()` is the old mission-setup panel (kept, reached from MISSION). While state is `ready` or `hangar` the canvas shows `HangarScene` (`menu = true`: slow orbit, AB lit, gear up, jet in the band between title and buttons; `Game.menuBackdrop()` sets it). Pause and results have a Main menu entry (`Game.toMainMenu()` sets `builtSig = ''` so the next FLY rebuilds). FLY with a matching sortie captures the mouse at once; a changed sortie rebuilds and asks for one more click (the pointer-lock gesture would have expired).
 - **Cockpit view** (change 16, `ui/Cockpit.ts`, drawn only when `rig.mode === 'cockpit'`): canopy rails and bow, raised dashboard, ADI (pitch and bank), airspeed dial with stall arc, altimeter (two hands plus digits), VSI (+-30 m/s), compass card with a bug to the nearest strip, ten warning lamps, a 12 km heading-up radar scope with contacts and missile warnings, and a systems page (weapon groups, gun / flares / chaff, fuel, THR / RPM bars, control-position box, damage silhouette, signature-move status). In cockpit view the DOM weapon panel, RWR and silhouette are hidden (the panel replaces them), the HUD tapes sit higher (`Hud.tapeCy/tapeH`) and `body.cockpit-view` lifts the damage list and messages. Layout unit is `min(h, w / 1.55) * 1.12`.
 - Accessibility: colour-blind palette, reduce motion, HUD scale, high-contrast HUD.
-- Settings persist in `localStorage` key `afterburn.settings.v1` (settings version 4; missing fields fall back to defaults).
+- Settings persist in `localStorage` key `afterburn.settings.v1` (settings version 5: `aiSkill` is now a line-up, `campaign` holds stars and times; missing fields fall back to defaults).
 
-### 5.11 Aircraft roster (14)
-West: F-22, F-16C (default), F/A-18E, F-15C, Rafale C, Typhoon. Russia: Su-57, Su-35S, Su-27, MiG-29. China: J-20, J-10C, J-16, J-35.
+### 5.11 Aircraft roster (17)
+West: F-22, F-16C (default), F/A-18E, F-15C, Rafale C, Typhoon, F-35, F-14 (`WingSpec.swing`), A-10 (dry engines; not drawn for random battles). Russia: Su-57, Su-35S, Su-27, MiG-29. China: J-20, J-10C, J-16, J-35.
 AI teams: Blue picks `faction === 'west'`, Red picks the rest. Add an aircraft by copying a file in `src/data/aircraft/`, then
 importing and appending it in `index.ts`.
 
@@ -382,6 +386,16 @@ importing and appending it in `index.ts`.
     - **Effects**: lit, lumpy smoke (`smokeLight`), staged explosions, water columns, dust skirts.
     - Checked headless: all maps in several conditions, low to ultra, 100 s AI battles on all five maps without errors, SAM rules, chain explosions, bridge collapse, reset on a new sortie, flying under the bridge, crashing into a tower, landings on all jets and difficulties, carrier start. Triangles 0.4-1.7 M, 100-400 draw calls. Not checked: feel and frame rate on a real GPU.
 
+21. **Overhaul phase 3: the fight and the interface** (2026-12-25). What changed:
+    - **AI** (`ai/Pilot.ts`, `ai/lineup.ts`, `ai/orders.ts`): line-ups rookie / mixed / ace / elite, starred ace in mixed, pairs, wingman orders. 400 s benches: rookies against aces lost 16 to 1, equal aces came out about level.
+    - **Campaign**: eight missions and a school as data; goals kill / destroy / sink / reach / check / land, `keep` conditions, lives, bonus stars.
+    - **Interface**: `Menus.ts` rewritten, `menu.css`, vendored OFL fonts, map art in `public/maps` (screenshots of the generated maps), gamepad, `render/Replay.ts` (records 11 s at 30 Hz; the sim stands still during playback; an undamaged proxy plays the victim).
+    - **Audio**: layered engines, doppler flybys, delayed distant explosions, radio squelch.
+    - **Jets**: F-35, F-14, A-10.
+    - **Balance**: in tdm and Last Stand `GroundWar.baseOnly` halves SAM reach and rate; before that SAMs took about half of all kills. Ground SAMs are called "SAM", ships keep "SM-2".
+    - Fixed: a first frame timestamp older than `lastTime` gave a negative dt and a black hangar.
+    - Checked headless: every mission start to win, loss by lives and by `keep`, AI battles on all five maps, SAM rules, destruction, part loss on the new jets, carrier, replay, mocked gamepad. `explodeFighter` skips kill and life bookkeeping: use `crashFighter` in tests. Triangles 0.3-1.9 M.
+
 ---
 
 ## 8. Known limitations and ideas for later
@@ -393,7 +407,8 @@ importing and appending it in `index.ts`.
 - Carrier escorts mostly steam tight circles or sit on station; no convoy movement. Carriers are anchored.
 - The carrier catapult run points toward the central island chain on Cobalt Sea (about 2.3 km of clear water ahead); if it feels
   tight, nudge the carrier sites or the middle island in `cobalt.ts`.
-- No multiplayer, no persistence beyond settings and loadouts, no campaign.
+- No multiplayer. Campaign progress, settings and loadouts live in localStorage only.
+- **Never judged by a human (changes 19-21):** frame rate and feel on a real GPU, how anything sounds, mission difficulty (tests force-completed the goals), a physical gamepad (only a mocked one).
 - Deploy status: the Pages run for `20c7338` completed with success and the live site served the new bundle. To check any later push:
   `curl -s "https://api.github.com/repos/Coder-4847/Afterburn/actions/runs?per_page=2"` (the `gh` CLI is not installed here), then compare the `assets/index-*.js` name in `curl -s https://coder-4847.github.io/Afterburn/` with `dist/assets`.
 - Not yet judged by a human playtest (change 16 and 12-15 were verified by scripted sims and screenshots): rudder strength, Elite difficulty, landing forgiveness, the 1.8x maps, and how the cockpit panel sits on very wide or very narrow windows.

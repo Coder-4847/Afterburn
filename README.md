@@ -5,9 +5,8 @@ module damage model, and a forgiving, fun feel. It is a fully static web app: no
 asset downloads. Terrain, aircraft, textures and audio are all generated in code, so the repository is
 self-contained and deploys straight to GitHub Pages.
 
-> **Status: version 1.0, all six phases complete.** 14 aircraft, five maps, AI pilots at five skill levels, Team Deathmatch from
-> 1v1 to 10v10, a training range and free flight, weapons with a module damage model, loadouts, a minimap, full key rebinding,
-> procedural audio and music, and accessibility options. Everything is generated in code: no downloads, no backend.
+> **Status: version 2.** 17 aircraft, five maps, an eight-mission campaign with a flight school, AI pilots from rookies to elite aces,
+> wingman orders, aircraft and buildings that come apart piece by piece, kill replays, gamepad support, and synthesised engine sound and music.
 
 ## Run it
 
@@ -41,6 +40,8 @@ Mouse-aim is the default scheme: the mouse moves a reticle, and the aircraft ban
 | **Y** | Lock the target nearest the nose |
 | **F / C** | Flares / chaff |
 | **X** (hold) | Target view: the camera swings round to keep the target in sight |
+| **N** | Next weapon group |
+| **H** | Orders to wingmen, then **1 to 4**: attack my target, cover me, form up, weapons free |
 | **M** | Full-screen map (north-up) |
 | **P** (hold) | Scoreboard |
 | **J** (hold) | Eject |
@@ -52,9 +53,23 @@ Mouse-aim is the default scheme: the mouse moves a reticle, and the aircraft ban
 The other scheme (Settings > Controls) puts throttle back on Shift / Ctrl and W / S becomes manual pitch. Mouse sensitivity (0.1x to 5x) and a separate vertical sensitivity are the first two sliders in Settings. Invert-Y, FOV, graphics quality,
 difficulty and HUD options are all in the pause menu. Settings persist in `localStorage`.
 
-Every key above can be rebound: **Controls and key bindings** on the setup screen or the pause menu. Click a key, then press the new key or
+Every key above can be rebound: **Controls** in the main menu or the pause menu. Click a key, then press the new key or
 mouse button (Esc cancels). A key that was already used by another action is taken from it (you are told which). Esc for pause is fixed
 so you can never bind yourself out of the menu. Bindings are saved with the other settings.
+
+### Gamepad
+
+Any standard pad works, in the menus too. The layout is fixed (Xbox names):
+
+| Input | Action | Input | Action |
+|---|---|---|---|
+| **Left stick** | Steer | **Right stick** | Look around |
+| **RT / LT** | Cannon / fire weapon | **RB / LB** | Throttle up / down |
+| **A** | Afterburner | **B** | Flares |
+| **X** | Cycle target | **Y** | Next weapon |
+| **D-pad up / down** | Gear / airbrake | **D-pad left / right** | Orders / chaff |
+| **Press left stick** | Signature move | **Press right stick** | Camera |
+| **View / Menu** | Map / pause | **Press both sticks** | Eject |
 
 ### Taking off and landing
 
@@ -75,7 +90,7 @@ Arcade mode also has terrain avoidance: **PULL UP** warns, then an auto pull-up 
 
 ## Aircraft roster
 
-Open the **Hangar** from the start screen or the pause menu: a 3D viewer (drag to rotate, scroll to zoom) with gear, afterburner and
+Open the **Hangar** from the main menu or the pause menu: a 3D viewer (drag to rotate, scroll to zoom) with gear, afterburner and
 control-surface demos, and a stat sheet with 1-5 star ratings for Speed, Agility, Firepower, Durability and Stealth. Changing aircraft
 respawns you. Your choice is saved.
 
@@ -87,9 +102,12 @@ respawns you. Your choice is saved.
 | F-15C Eagle | MiG-29 Fulcrum | J-35 |
 | Rafale C | | |
 | Eurofighter Typhoon | | |
+| F-35 Lightning II | | |
+| F-14 Tomcat | | |
+| A-10 Thunderbolt II | | |
 
 Each has its own silhouette (canards, delta or swept wings, twin or canted tails, ventral fins, chin or side intakes, wingtip pods,
-thrust-vectoring nozzles) and its own handling: stall speed, thrust, G limit, pitch and roll rate, how quickly it bleeds energy in
+thrust-vectoring nozzles, the F-14's wings that sweep with speed) and its own handling: stall speed, thrust, G limit, pitch and roll rate, how quickly it bleeds energy in
 hard turns, and whether thrust vectoring keeps it controllable at low speed. Ailerons, flaps, tailplanes, canards, rudders, the
 airbrake and the landing gear animate from the actual flight controls.
 
@@ -110,7 +128,7 @@ automatically.
 
 ## Maps
 
-Pick one on the start screen (**Mission setup > Map**); the world reloads when you press the start button. Each map has three Blue and three
+Pick one under **Quick battle**; the world loads when you press **Fly**. Each map has three Blue and three
 Red airstrips, its own lighting (day and sunset), and a spawn point for the player.
 
 | Map | Look | Flying |
@@ -131,15 +149,34 @@ Terrain is generated per map from a seed (`src/world/generators`: `archipelago`,
 `src/data/maps/` plus a generator kind. Adding a map: copy one of the map files, change the numbers (and the generator settings in
 `terrain`; landmarks in `features` and `sites`), and add it to `src/data/maps/index.ts`.
 
+## Campaign
+
+Eight missions, each with a briefing, a map, stages, wingmen on the radio and up to three stars. Finishing missions unlocks later ones.
+
+| # | Mission | Task |
+|---|---|---|
+| 1 | First Light | Two scouts over the islands at dawn |
+| 2 | Blind Spot | Under the radar to put out its eyes |
+| 3 | Black Gold | Escort two A-10s to the refinery |
+| 4 | Canyon Run | Low through the canyons to the ammunition dump |
+| 5 | Harbour Watch | Scramble: bombers inbound to Meridian |
+| 6 | Cold Water | Up the gorge to break the dam |
+| 7 | Steel Sea | Catapult launch against the Red fleet |
+| 8 | Red Star | The best squadron they have |
+
+**Flight school** teaches flying, shooting and landing in about ten minutes. Missions are data in `src/campaign/missions.ts`.
+
+After a kill that ends your sortie or the match, a short **replay** shows it from outside. Any key skips it.
+
 ## Game modes, AI pilots and the minimap
 
-**Mission setup** (the start screen) has five modes, four maps (plus the Carrier Strike map), and per-mode options:
+**Quick battle** has five modes, four maps (plus the Carrier Strike map), and per-mode options:
 
 - **Team Deathmatch**: you and AI wingmen (Blue) against an AI team (Red), 1v1, 2v2, 3v3, 5v5 or 10v10. Pick a score limit (10 to 50
   kills), a time limit (none, 5, 10 or 15 minutes) and the AI skill. Only kills against the other team score (crashes do not).
   The score and clock sit at the top of the screen; hold **P** for the scoreboard (kills, assists, deaths and gun accuracy per
   pilot). When a team reaches the score limit, or the clock runs out (most kills wins, equal is a draw), the results screen shows
-  the winner and the final table, with **Rematch**, **Mission setup** and **Hangar**. Everyone respawns near their own airstrips a few
+  the winner and the final table, with a rematch, the setup or the hangar. Everyone respawns near their own airstrips a few
   seconds after dying.
 - **Last Stand**: 1v1 up to 10v10, **three lives each** (three spawns). Every aircraft destroyed with its pilot aboard costs a life. The
   first team with no pilots left loses. When you are out of lives you spectate (Tab switches the view) until the match is decided.
@@ -163,7 +200,10 @@ Terrain is generated per map from a seed (`src/world/generators`: `archipelago`,
 **AI pilots** (`src/ai/Pilot.ts`) fly the same mouse-aim control law you do. They patrol, close to missile range and fire radar missiles
 (then turn 40 degrees off to keep the datalink), merge and dogfight with guns and IR missiles, break when someone is on their tail,
 beam the missile and use flares or chaff when one is inbound, avoid mountains by looking ahead, and return to an airstrip to rearm when
-hurt, low on fuel or out of weapons. Skill (**Rookie / Regular / Ace / Veteran / Elite**) sets reaction time, aim error, gun and missile range, how often
+hurt, low on fuel or out of weapons.
+
+**Opposition** picks the line-up: **Rookies**, **Mixed** (mostly rookies and regulars, led by an ace marked with a star), **Aces** or
+**Elite aces**. Rookies fly wide, react late and waste shots; aces manage energy, fight as pairs and set you up. Each pilot's skill sets reaction time, aim error, gun and missile range, how often
 they fire, how well they use countermeasures, how much thrust they have, how hard they hit and how readily they close in for a gun
 kill. Missiles are fired from beyond about 1.3 to 1.8 km: inside that the cannon is the weapon, so the sharper pilots come to you.
 Ace and above throw their jet's signature move at a gun on their tail. They share targets so a team spreads out instead of piling onto one jet.
@@ -199,6 +239,8 @@ Settings > Accessibility:
 - If the browser reclaims the graphics context, or the game hits a repeating error, a panel offers a reload instead of freezing.
 
 ## Music and sound
+
+Each engine is layered from roar, rumble, crackle, whine and wind, and passing jets have a Doppler shift.
 
 All audio is generated in the browser. Effects (cannon, missiles, explosions, engine, warnings) and a procedural score: a slow pad and
 arpeggio in the menus, and in flight a driving theme (bass, hats, kick, snare, a lead line) whose layers fade in as enemies get close,
@@ -289,6 +331,9 @@ src/
   weapons/   combat manager (projectiles, missiles, decoys, explosions), fighter, weapon system, loadouts, targets
   damage/    module damage model
   ai/        pilots (skirmish AI), training-range drones, range layout, skirmish manager
+  campaign/  missions, stages, goals
+  ground/    air defences, fires, chain explosions
+  naval/     ships and fleets
   audio/     procedural WebAudio: effects and the music score
   modes/     match rules (team scores, limits, winner)
 ```
@@ -308,7 +353,8 @@ Nothing is deployed until you push.
 
 ## Notes
 
-- No licence file is included: add the one you want before publishing the repository.
+- No licence file is included: add the one you want before publishing the repository. The interface fonts (B612, B612 Mono, Barlow
+  Condensed) are under the SIL Open Font License; their licence texts are in `src/assets/fonts`.
 - Saved data lives in the browser's `localStorage` (settings, key bindings, loadouts). Settings > Saved data resets the settings.
 - Aircraft and weapon names (F-16C, Su-57, AIM-120, ...) are used as in-game labels only. All models are original
   procedural builds. If you publish commercially, check trademark rules for the real-world names and replace them where needed.
@@ -323,3 +369,4 @@ Nothing is deployed until you push.
 4. AI pilots, all three maps, airstrip rearm/repair, minimap (done)
 5. Game modes (1v1 to 10v10, Training), menus, scoreboards, rebinding, music (done)
 6. Optimisation, balance, bug sweep, accessibility, release prep (done)
+7. Overhaul: flight, destruction and models; world and maps; AI, campaign, interface, sound and three new jets (done)
