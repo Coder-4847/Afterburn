@@ -31,7 +31,8 @@ const VERT = /* glsl */ `
 uniform float uT, uAb, uShell;
 varying float vZ; varying float vFace; varying float vA;
 void main() {
-  float z = position.z;
+  // rounding can leave z a hair outside 0..1, and pow() of a negative number is garbage on real GPUs
+  float z = clamp(position.z, 0., 1.);
   vZ = z; vA = atan(position.y, position.x);
   // the jet necks in behind the nozzle, bulges at each shock cell and tapers to nothing
   float cell = .06 * uAb * cos(z * 26. - 1.) * exp(-z * 2.6);
@@ -39,7 +40,7 @@ void main() {
   w *= mix(.62, 1., uShell);
   vec3 p = vec3(position.xy * w, z);
   vec4 mv = modelViewMatrix * vec4(p, 1.);
-  vec3 n = normalize(normalMatrix * vec3(position.xy, .2));
+  vec3 n = normalize(normalMatrix * vec3(position.xy, .2) + 1e-6);
   vFace = abs(dot(n, normalize(-mv.xyz)));
   gl_Position = projectionMatrix * mv;
 }`;
@@ -49,10 +50,11 @@ uniform float uT, uAb, uShell, uPow;
 varying float vZ; varying float vFace; varying float vA;
 void main() {
   // seen edge-on the gas is thin, through the middle it is thick: that alone makes a surface read as a volume
-  float body = pow(vFace, mix(1.4, 2.2, uShell));
-  float fade = pow(1. - vZ, 1.7) * smoothstep(0., .02, vZ);
+  float z = clamp(vZ, 0., 1.);
+  float body = pow(clamp(vFace, 0., 1.), mix(1.4, 2.2, uShell));
+  float fade = pow(1. - z, 1.7) * smoothstep(0., .02, vZ);
   float flick = .88 + .12 * sin(vZ * 40. - uT * 90. + vA * 2.) ;
-  float cells = pow(.5 + .5 * cos(vZ * 26. - 1.), 5.) * exp(-vZ * 3.2);
+  float cells = pow(max(0., .5 + .5 * cos(z * 26. - 1.)), 5.) * exp(-vZ * 3.2);
   vec3 core = mix(vec3(.55, .75, 1.6), vec3(1.9, 1.5, 1.35), uAb);
   vec3 edge = mix(vec3(.12, .18, .5), vec3(1.7, .52, .16), uAb);
   vec3 tail = vec3(.95, .2, .06) * uAb + vec3(.05, .08, .22) * (1. - uAb);

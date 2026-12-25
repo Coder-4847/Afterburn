@@ -108,6 +108,7 @@ export class CloudPass extends Pass {
         float lin(float z) { return 2. * uNF.x * uNF.y / (uNF.y + uNF.x - (z * 2. - 1.) * (uNF.y - uNF.x)); }
         void main() {
           vec4 s = textureLod(tScene, vUv, 0.);
+          if (!(s.r + s.g + s.b < 2e5)) s = vec4(0., 0., 0., 1.);
           float z = lin(textureLod(tDepth, vUv, 0.).r);
           vec4 sum = vec4(0.); float w = 0.;
           for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
