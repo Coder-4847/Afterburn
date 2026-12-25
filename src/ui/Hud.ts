@@ -76,7 +76,7 @@ export interface HudOptions {
   flightPath: boolean;
 }
 
-const MONO = 'ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace';
+const MONO = '"B612 Mono", ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace';
 /** Phosphor green, as on a real combiner glass; the high-contrast option goes to near white. */
 const GREEN = '#5cffa0';
 const GREEN_DIM = 'rgba(92,255,160,0.55)';

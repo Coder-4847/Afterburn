@@ -1,3 +1,13 @@
+import { gunnerySkill } from '../ai/lineup';
+import { ORDERS, orderReply } from '../ai/orders';
+import type { Order } from '../ai/Pilot';
+import { Mission } from '../campaign/Mission';
+import { CAMPAIGN, missionById } from '../campaign/missions';
+import type { MissionDef, Probe } from '../campaign/types';
+import { presetLoadout } from '../data/stations';
+import { Replay } from '../render/Replay';
+import { MissionHud } from '../ui/MissionHud';
+import { PadNav } from '../ui/PadNav';
 import { Vector3 } from 'three';
 import { TrainingRange } from '../ai/Range';
 import { Skirmish } from '../ai/Skirmish';
@@ -70,6 +80,20 @@ const _sunP = new Vector3();
  *  - input is sampled once per rendered frame (`processInput`), then the fixed steps use that snapshot
  */
 export class Game {
+  // campaign, wingmen, replay
+  private mission: Mission | null = null;
+  private missionHud!: MissionHud;
+  private padNav!: PadNav;
+  private replay!: Replay;
+  private replayEl!: HTMLElement;
+  private replayed = false;
+  private overT = 0;
+  private orderOpen = 0;
+  private order: Order = 'free';
+  private onStrip = false;
+  private padSteer = false;
+  private probe: Probe = { f: null as never, c: null as never, t: 0, airKills: 0, groundKills: 0, missileKills: 0, flares: 0, bombs: 0, moves: 0 };
+
   readonly settings = new SettingsStore();
   private canvas: HTMLCanvasElement;
   private renderer: GameRenderer;
@@ -185,7 +209,9 @@ export class Game {
       rematch: () => { this.builtSig = ''; void this.rebuild(); },
       aircraftName: () => getAircraft(this.settings.value.aircraftId).fullName,
       changed: (k) => this.applySetting(k),
+      mission: (id) => this.pickMission(id),
     });
+    this.padNav = new PadNav(ui, this.input);
 
     this.settings.changed.on((k) => {
       if (k === 'masterVolume' || k === 'musicVolume' || k === 'drones' || k === 'hudScale' || k === 'highContrast' || k === 'reduceMotion' || k === 'colorblind') this.applySetting(k);
@@ -200,6 +226,11 @@ export class Game {
     this.serviceEl = document.createElement('div');
     this.serviceEl.className = 'hud-service';
     this.hud.root.appendChild(this.serviceEl);
+    this.missionHud = new MissionHud(this.hud.root);
+    this.missionHud.onCall = () => this.audio.squelch();
+    this.replayEl = document.createElement('div');
+    this.replayEl.className = 'replay-cap';
+    ui.appendChild(this.replayEl);
     this.briefEl = document.createElement('div');
     this.briefEl.className = 'hud-brief';
     this.hud.root.appendChild(this.briefEl);
@@ -230,7 +261,7 @@ export class Game {
     // give the loading panel a moment to paint (a timer, not rAF: rAF never fires in background tabs)
     await yieldToMain();
 
-    await this.loadWorld(mapIdFor(this.settings.value.sortie, this.settings.value.mapId), progress);
+    await this.loadWorld(this.wantMap(), progress);
     this.buildSortie();
     this.applyAllSettings();
 
@@ -260,12 +291,43 @@ export class Game {
   /** The part of the settings that needs the world or the aircraft rebuilt when it changes. */
   private sortieSig(): string {
     const s = this.settings.value;
+    if (s.sortie === 'mission') return ['mission', s.missionId, s.missionLoadout, s.colorblind].join('|');
     return [mapIdFor(s.sortie, s.mapId), s.sortie, s.teamSize, s.aiSkill, s.scoreLimit, s.timeLimit, s.colorblind].join('|');
+  }
+
+  private get missionDef(): MissionDef | null {
+    const s = this.settings.value;
+    return s.sortie === 'mission' ? missionById(s.missionId) : null;
+  }
+
+  private wantMap(): string {
+    const s = this.settings.value;
+    return this.missionDef?.map ?? mapIdFor(s.sortie, s.mapId);
+  }
+
+  /** Campaign screen: this is the mission to fly next, in the jet the briefing suggests. */
+  private pickMission(id: string): void {
+    const m = missionById(id);
+    this.settings.set('missionId', m.id);
+    this.settings.set('sortie', 'mission');
+    if (this.settings.value.aircraftId !== m.aircraft) {
+      this.settings.set('aircraftId', m.aircraft);
+      this.setAircraft(m.aircraft);
+      this.menuBackdrop();
+    }
+  }
+
+  /** Aircraft are not unlimited here (Last Stand, missions). */
+  private get limited(): boolean {
+    return !!this.match?.cfg.lives || !!this.mission;
   }
 
   /** Take the sortie apart: every aircraft, the training range and the combat layer (before the world goes away). */
   private teardownSortie(): void {
     if (!this.combat) return;
+    this.replay?.dispose();
+    this.mission = null;
+    this.missionHud.clear();
     this.range?.clear();
     this.skirmish?.clear();
     this.skirmish = null;
@@ -282,7 +344,8 @@ export class Game {
     const map = MAPS[mapId] ?? MAPS.coral;
     const old = this.world;
     this.teardownSortie();
-    this.world = await World.create(map, this.renderer.gl, this.quality, this.settings.value.timeOfDay, progress);
+    this.world = await World.create(map, this.renderer.gl, this.quality, this.missionDef?.time ?? this.settings.value.timeOfDay, progress);
+    this.builtTime = this.missionDef?.time ?? this.settings.value.timeOfDay;
     this.world.weather.onThunder = (at) => this.audio.explosion(at, 60);
     old?.dispose();
     this.smoke = new ParticleSystem(9000, false, true);
@@ -295,6 +358,8 @@ export class Game {
 
   }
 
+  private builtTime: Settings['timeOfDay'] = 'day';
+
   /** Create the combat layer, the player's aircraft and whatever the sortie puts in the air (training range or AI teams). */
   private buildSortie(): void {
     const s = this.settings.value;
@@ -302,14 +367,26 @@ export class Game {
     this.combat.audio = this.audio;
     this.combat.events.on((e) => this.onCombatEvent(e));
     this.range = new TrainingRange(this.combat, this.world.scene, this.smoke);
+    this.replay = new Replay(this.world.scene, this.combat, this.smoke, this.fire);
     this.skirmish = null;
     this.match = null;
+    this.mission = null;
+    this.order = 'free';
+    this.orderOpen = 0;
+    this.overT = 0;
+    this.replayed = false;
+    const def = this.missionDef;
+    const time = def?.time ?? s.timeOfDay;
+    if (time !== this.builtTime) {
+      this.world.setTimeOfDay(time);
+      this.builtTime = time;
+    }
     this.setAircraft(s.aircraftId, true);
     this.fighter.stats = { kills: 0, assists: 0, deaths: 0, shots: 0, hits: 0, damage: 0 };
     this.briefNote = '';
     let mode = s.sortie;
-    if (mode === 'carrier') {
-      const fleet = new Fleet(this.combat, this.world, this.world.map, s.aiSkill);
+    if (mode === 'carrier' || def?.fleet) {
+      const fleet = new Fleet(this.combat, this.world, this.world.map, def ? def.gunners : gunnerySkill(s.aiSkill));
       if (fleet.build()) this.fleet = fleet;
       else {
         fleet.clear();
@@ -318,10 +395,14 @@ export class Game {
       }
     }
     this.mode = mode;
-    this.groundWar = new GroundWar(this.combat, this.world, s.aiSkill, mode !== 'training' || s.drones === 'hostile', this.smoke, this.fire);
+    this.groundWar = new GroundWar(this.combat, this.world, def ? def.gunners : gunnerySkill(s.aiSkill), def ? !def.range : mode !== 'training' || s.drones === 'hostile', this.smoke, this.fire, (b) => {
+      for (const q of Object.values(def?.sets ?? {})) if (q.team && q.ids.includes(b.def.id) && Math.hypot(b.pos.x - q.x, b.pos.z - q.z) <= q.r) return q.team;
+      return undefined;
+    });
+    if (def) this.buildMission(def);
     if (mode === 'training') this.range.build(s.drones === 'hostile', this.world.map);
     else if (mode === 'tdm' || mode === 'elimination' || mode === 'carrier') {
-      this.skirmish = new Skirmish(this.combat, this.world.scene, this.smoke, this.world.map, s.aiSkill);
+      this.skirmish = new Skirmish(this.combat, this.world.scene, this.smoke, this.world.map, s.aiSkill, this.fighter);
       this.skirmish.setFleet(this.fleet);
       this.skirmish.build(s.teamSize - 1, s.teamSize);
       const lives = mode === 'elimination' ? LIVES : 0;
@@ -346,6 +427,48 @@ export class Game {
     this.world.vegetation?.prewarm(this.rig.camera);
   }
 
+  private buildMission(def: MissionDef): void {
+    if (def.range) this.range.build(false, this.world.map);
+    const sk = new Skirmish(this.combat, this.world.scene, this.smoke, this.world.map, 'mixed', this.fighter);
+    sk.setFleet(this.fleet);
+    this.skirmish = sk;
+    this.missionLives = def.lives;
+    this.fighter.lives = def.lives;
+    this.applyMissionLoadout();
+    const game = this;
+    this.probe.f = this.fighter;
+    this.probe.c = this.player.controls;
+    this.mission = new Mission(def, {
+      get player() { return game.fighter; },
+      skirmish: sk,
+      fleet: this.fleet,
+      sites: this.groundWar!.targets,
+      probe: this.probe,
+      groundAt: this.groundAt,
+      landed: () => this.onStrip,
+      strips: this.world.map.airstrips.filter((a) => a.team === 'blue').map((a) => ({ x: a.x, z: a.z, y: a.elevation, name: a.name })),
+      say: (who, text) => this.radio(who, text),
+      onStage: (first) => { if (!first) this.audio.chime(); },
+    });
+    this.respawn();
+  }
+
+  private missionLives = 0;
+
+  private applyMissionLoadout(): void {
+    const def = this.missionDef;
+    if (!def || !this.settings.value.missionLoadout) return;
+    const f = this.fighter;
+    f.loadout.items = presetLoadout(f.loadout.arm, def.loadout);
+    f.weapons.rearm();
+    f.mountVisuals();
+  }
+
+  private radio(who: string, text: string): void {
+    const red = !!this.combat?.fighters.some((f) => f.team === 'red' && f.name.startsWith(who));
+    this.missionHud.say(who, this.input.fill(text), red ? 'red' : 'blue');
+  }
+
   /** Apply a changed map / sortie setup: shows the loading panel, then returns to the ready screen. */
   private async rebuild(): Promise<void> {
     this.state = 'loading';
@@ -353,7 +476,7 @@ export class Game {
     this.hud.setVisible(false);
     const progress = this.menus.showLoading();
     await yieldToMain();
-    const want = mapIdFor(this.settings.value.sortie, this.settings.value.mapId);
+    const want = this.wantMap();
     if (want !== this.mapId) await this.loadWorld(want, progress);
     else {
       progress(0.4, 'Deploying aircraft');
@@ -367,7 +490,7 @@ export class Game {
     this.state = 'ready';
     this.menuBackdrop();
     this.menus.showLaunch();
-    this.menus.flashPrimary('READY  -  CLICK TO FLY');
+    this.menus.flashPrimary('Ready. Click to fly');
   }
 
   private resolveQuality(): QualityPreset {
@@ -391,7 +514,12 @@ export class Game {
         if (this.world) this.world.fogToneMapped = !this.renderer.postActive;
         break;
       case 'fov': this.rig.baseFov = s.fov; break;
-      case 'timeOfDay': this.world?.setTimeOfDay(s.timeOfDay); break;
+      case 'timeOfDay':
+        if (!this.missionDef) {
+          this.world?.setTimeOfDay(s.timeOfDay);
+          this.builtTime = s.timeOfDay;
+        }
+        break;
       case 'difficulty':
         this.hud.options = { ...this.hud.options, gVignette: s.difficulty === 'arcade' ? 0.25 : s.difficulty === 'standard' ? 0.6 : 1 };
         if (this.player) this.player.flight.difficulty = DIFFICULTIES[s.difficulty];
@@ -435,6 +563,10 @@ export class Game {
    * another click; only a second consecutive refusal (embedded/locked-down browsers) falls back to a free cursor.
    */
   private async acquireLock(): Promise<boolean> {
+    if (this.input.padActive) {
+      this.input.lockless = true; // a gamepad needs no mouse capture (and the browser would refuse it)
+      return true;
+    }
     if (await this.input.requestLock()) {
       this.lockFailures = 0;
       this.input.lockless = false;
@@ -444,13 +576,13 @@ export class Game {
       this.input.lockless = true;
       return true;
     }
-    this.menus.flashPrimary('CLICK AGAIN TO CAPTURE THE MOUSE');
+    this.menus.flashPrimary('Click again to capture the mouse');
     return false;
   }
 
   private async startFlying(): Promise<void> {
     this.audio.unlock(); // must happen inside the click's call stack
-    if (this.match?.over) this.builtSig = ''; // a finished match is never resumed
+    if (this.match?.over || this.mission?.over) this.builtSig = ''; // a finished match is never resumed
     if (this.sortieSig() !== this.builtSig) {
       await this.rebuild(); // the pointer-lock gesture would have expired: ask for another click
       return;
@@ -475,7 +607,7 @@ export class Game {
     this.aim.snapTo(this.player.flight); // never resume with a stale reticle
     this.audio.setPaused(false);
     if (!this.settings.value.seenIntro) this.settings.set('seenIntro', true);
-    if (!this.briefed) this.showBrief();
+    if (!this.briefed && !this.mission) this.showBrief();
   }
 
   pause(): void {
@@ -505,7 +637,11 @@ export class Game {
     const prev = this.fighter?.stats;
     const prevLives = this.fighter?.lives;
     this.fighter = new Fighter('You', 'blue', p, true);
-    if (prevLives !== undefined && this.match?.cfg.lives) this.fighter.lives = prevLives;
+    if (prevLives !== undefined && this.limited) this.fighter.lives = prevLives;
+    this.probe.f = this.fighter;
+    this.probe.c = p.controls;
+    this.skirmish?.setLeader(this.fighter);
+    if (this.mission) this.applyMissionLoadout();
     this.applyAssists();
     if (prev) this.fighter.stats = prev;
     this.combat.addFighter(this.fighter);
@@ -549,8 +685,14 @@ export class Game {
     this.autoTargetTimer = 0.6;
     const fg = this.fighter;
     const w = fg.weapons;
-    if (fg.state !== 'alive' || w.group >= 2) return;
+    if (fg.state !== 'alive') return;
     if (w.target && w.target.alive) return;
+    if (w.group >= 2) {
+      // missions: bombs and rockets pick up the next thing on the list
+      const g = this.mission?.targets().find((t) => t.kind === 'ground');
+      if (g && g.pos.distanceTo(fg.pos) < 14000) w.target = g;
+      return;
+    }
     let best: Target | null = null;
     let bd = Infinity;
     for (const t of this.combat.targets(fg.team)) {
@@ -592,6 +734,7 @@ export class Game {
 
   /** The hangar edited this aircraft's saved loadout: pick it up on the live fighter. */
   private refreshLoadout(): void {
+    if (this.mission && this.settings.value.missionLoadout) return;
     const f = this.fighter;
     const before = f.loadout.items.join('|');
     f.loadout.reload();
@@ -651,6 +794,8 @@ export class Game {
   private spawnPoint(): { x: number; z: number; heading: number; altitude: number; speed: number } {
     const map = this.world.map;
     const sp = map.spawn;
+    const ms = this.mission?.def.start ?? this.missionDef?.start;
+    if (ms && typeof ms === 'object') return { x: ms.x, z: ms.z, heading: ms.hdg, altitude: Math.max(260, ms.alt - Math.max(0, this.groundAt(ms.x, ms.z))), speed: ms.speed ?? 200 };
     const own = this.fleet?.carriers.blue;
     const foe = this.fleet?.carriers.red;
     if (own && foe) {
@@ -700,7 +845,9 @@ export class Game {
 
   /** Respawn the way the player chose: from the carrier's deck (if it still has one), else in the air. */
   private respawn(): void {
-    if (this.fleet && this.settings.value.carrierSpawn === 'deck' && this.fleet.deckSpawn('blue')) this.spawnCarrier();
+    const st = this.missionDef?.start;
+    if (st === 'runway' && (!this.mission || this.mission.losses === 0)) this.spawnRunway();
+    else if (this.fleet && (st === 'deck' ? !this.mission || this.mission.losses === 0 || this.settings.value.carrierSpawn === 'deck' : this.settings.value.carrierSpawn === 'deck') && this.fleet.deckSpawn('blue')) this.spawnCarrier();
     else this.spawnAir();
   }
 
@@ -744,6 +891,7 @@ export class Game {
   private afterSpawn(): void {
     const f = this.player.flight;
     this.crashed = false;
+    this.replayed = false;
     this.crashTimer = 0;
     this.recovering = false;
     this.pullUp = 0;
@@ -777,6 +925,7 @@ export class Game {
     const fg = this.fighter;
     if (this.crashed || fg.state === 'alive') return;
     this.crashed = true;
+    this.deadT = 0;
     const cr = fg.credit();
     const title = fg.damage.deathReason === 'Pilot killed' ? 'PILOT KILLED' : 'SHOT DOWN';
     const reason = cr.killer ? `${cr.killer.name}  ·  ${cr.weapon || fg.damage.deathReason}` : fg.damage.deathReason || 'Destroyed';
@@ -787,7 +936,8 @@ export class Game {
 
   private livesNote(): string {
     const fg = this.fighter;
-    if (!this.match?.cfg.lives) return '';
+    if (!this.limited) return '';
+    if (this.mission) return this.missionLives > 20 ? '' : `${Math.max(0, fg.lives)} ${fg.lives === 1 ? 'aircraft' : 'aircraft'} left`;
     return fg.lives > 0 ? `${fg.lives} ${fg.lives === 1 ? 'life' : 'lives'} left` : 'no lives left';
   }
 
@@ -898,9 +1048,11 @@ export class Game {
   private frame(now: number): void {
     let dt = (now - this.lastTime) / 1000;
     this.lastTime = now;
-    dt = Math.min(dt, 0.1);
+    dt = Math.min(Math.max(dt, 0), 0.1); // the first frame can be stamped before lastTime
 
-    if (this.state === 'playing') {
+    this.input.pollPad();
+    if (this.state === 'playing' && this.replay.active) this.runReplay(dt);
+    else if (this.state === 'playing') {
       this.processInput(dt);
       this.acc += dt;
       let steps = 0;
@@ -920,9 +1072,14 @@ export class Game {
       // keep the Esc key responsive when pointer lock isn't available
       this.input.endFrame();
     }
+    if (this.state !== 'playing' && this.state !== 'loading') {
+      if (this.input.padPressed(9) && this.state === 'paused') void this.resume();
+      else this.padNav.update(dt);
+    }
     if (this.state !== 'loading') this.updateMusic(dt);
 
     if (this.state === 'hangar' || this.state === 'ready') this.renderHangar(dt);
+    else if (this.state === 'playing' && this.replay.active) this.renderReplay(dt);
     else if (this.state !== 'loading') this.renderFrame(this.state === 'playing' ? dt : 0);
     this.input.endFrame();
     this.updateFps(dt);
@@ -958,6 +1115,49 @@ export class Game {
     this.hitCam.update(dt, this.state === 'playing' && this.settings.value.hitCam && !this.crashed);
     this.hitCam.render(this.renderer.gl);
     this.drawHud(dt);
+  }
+
+  /** Any key skips. The simulation is not stepped, so nothing is missed. */
+  private runReplay(dt: number): void {
+    if (this.input.pressed('pause')) {
+      this.pause();
+      return;
+    }
+    if (this.input.anyPressed || !this.replay.update(dt, this.rig.camera, this.groundAt)) this.endReplay();
+  }
+
+  private beginReplay(victim?: Fighter, fresh?: number): boolean {
+    if (!this.settings.value.replay || !this.replay.start(victim, fresh)) return false;
+    const c = this.replay.caption!;
+    this.replayEl.innerHTML = '<b>REPLAY</b><span></span><i>any key skips</i>';
+    this.replayEl.querySelector('span')!.textContent = `${c.killer}  ·  ${c.jet}  ·  ${c.weapon}`;
+    document.body.classList.add('replay');
+    this.player.model.setSeatView?.(false);
+    this.cockpit3d.group.visible = false;
+    this.hud.setVisible(false);
+    this.audio.lockTone('off', 0);
+    return true;
+  }
+
+  private endReplay(): void {
+    this.replay.stop();
+    document.body.classList.remove('replay');
+    this.crashTimer = Math.min(this.crashTimer, 1);
+    this.lastTime = performance.now();
+    this.acc = 0;
+    this.input.consumePresses();
+  }
+
+  private renderReplay(dt: number): void {
+    const cam = this.rig.camera;
+    Aircraft.eye.copy(cam.position);
+    this.world.update(dt * 0.6, cam, cam.position);
+    const h = this.renderer.drawingHeight;
+    this.smoke.setView(h, cam.fov);
+    this.fire.setView(h, cam.fov);
+    this.smoke.update(dt * 0.6);
+    this.fire.update(dt * 0.6);
+    this.renderer.render(this.world.scene, cam, dt);
   }
 
   private renderHangar(dt: number): void {
@@ -1012,6 +1212,7 @@ export class Game {
 
     if (inp.pressed('pause')) { this.pause(); return; }
     if (inp.pressed('toggleFps')) this.settings.set('showFps', !s.showFps), this.applySetting('showFps');
+    if (this.handleOrders(dt)) inp.consumePresses();
     if (inp.pressed('map')) this.hud.minimap.toggleOpen();
     if (inp.pressed('camera')) {
       this.rig.cycleMode();
@@ -1049,10 +1250,79 @@ export class Game {
     } else if (!this.recovering && !this.crashed) {
       this.aim.addMouse(_mouse.x, _mouse.y, this.rig.right, this.rig.up, s.mouseSensitivity, s.invertY, s.mouseSensitivityY);
     }
+    this.processStick(dt);
     if (this.kb.pitch !== 0 || this.kb.roll !== 0 || this.kb.yaw !== 0) this.aim.relaxToNose(f, 1 - Math.exp(-6 * dt));
     this.aim.clampToNose(f);
     // a signature move flies itself: the reticle rides on the nose until it is over
     if (f.maneuver) this.aim.snapTo(f);
+  }
+
+  /** Gamepad: the left stick puts the aim point off the nose (further = harder turn), the right stick looks around. */
+  private processStick(dt: number): void {
+    const s = this.input.stick;
+    const set = this.settings.value;
+    if (s.rx || s.ry) {
+      this.rig.looking = true;
+      this.rig.addLook(s.rx * 900 * dt, s.ry * 700 * dt);
+    }
+    if (this.recovering || this.crashed) return;
+    const f = this.player.flight;
+    if (s.lx || s.ly) {
+      const k = 0.85 * set.padSensitivity;
+      f.forward(_fwd);
+      this.aim.aim.copy(_fwd).addScaledVector(this.rig.right, s.lx * k).addScaledVector(this.rig.up, s.ly * k * 0.8 * (set.padInvertY ? -1 : 1) * -1).normalize();
+      this.padSteer = true;
+    } else if (this.padSteer) {
+      this.padSteer = false;
+      this.aim.snapTo(f); // stick released: hold this direction
+    }
+  }
+
+  /** The orders menu: opens on its key, takes 1-4 (or the d-pad), closes by itself. True when it used this frame's key press. */
+  private handleOrders(dt: number): boolean {
+    const inp = this.input;
+    const wing = (this.skirmish?.wingmen ?? []).filter((w) => w.fighter.alive);
+    if (this.orderOpen <= 0) {
+      if (!inp.pressed('orders') || this.crashed) return false;
+      if (!wing.length) {
+        this.say('NO WINGMEN', 1.4);
+        return true;
+      }
+      this.orderOpen = 6;
+      const pads = ['D-UP', 'D-RIGHT', 'D-DOWN', 'D-LEFT'];
+      this.missionHud.showOrders(ORDERS.map((o, i) => ({ key: inp.padActive ? pads[i] : inp.codes(('weapon' + (i + 1)) as 'weapon1').map(codeLabel)[0] ?? '', label: o.label, on: this.order === o.id })), 'ORDERS');
+      return true;
+    }
+    this.orderOpen -= dt;
+    let pick = -1;
+    for (let i = 0; i < 4; i++) if (inp.pressed(('weapon' + (i + 1)) as 'weapon1') || inp.padPressed([12, 15, 13, 14][i])) pick = i;
+    const close = inp.pressed('orders') && pick < 0;
+    if (pick >= 0) this.giveOrder(ORDERS[pick].id);
+    if (pick >= 0 || close || this.orderOpen <= 0 || this.crashed) {
+      this.orderOpen = 0;
+      this.missionHud.showOrders(null);
+    }
+    return pick >= 0 || close;
+  }
+
+  private giveOrder(id: Order): void {
+    const wing = (this.skirmish?.wingmen ?? []).filter((w) => w.fighter.alive);
+    const tg = this.fighter.weapons.target;
+    if (id === 'attack' && !tg?.alive) {
+      this.say('SELECT A TARGET FIRST', 1.6);
+      return;
+    }
+    this.order = id;
+    let first = true;
+    for (const { fighter: f, brain } of wing) {
+      const ground = id === 'attack' && tg!.kind === 'ground';
+      const armed = f.weapons.remaining('bomb') + f.weapons.remaining('rocket') > 0;
+      brain.order = ground && !armed ? brain.order : id;
+      brain.orderTarget = ground && armed ? tg : null;
+      if (first || (ground && !armed)) this.radio(f.name, orderReply(id, ground, armed, tg?.name ?? ''));
+      first = false;
+    }
+    this.audio.beep(700, 0.06, 0.12);
   }
 
   /** The signature-move key: start the airframe's move, or say why it cannot. */
@@ -1066,6 +1336,7 @@ export class Game {
     if (!why) {
       this.say(name, 1.8);
       this.cineSide = -this.cineSide; // the shot swings to alternate sides
+      this.probe.moves++;
       this.rig.addShake(0.3);
       this.audio.whoosh(f.pos);
       this.recovering = false;
@@ -1186,6 +1457,9 @@ export class Game {
     this.groundWar?.update(dt, this.rig.camera.position);
     this.range.update();
     this.skirmish?.update();
+    this.replay.record(dt);
+    this.missionHud.update(dt);
+    if (this.mission) this.updateMission(dt);
     if (this.match?.cfg.strike && this.fleet) {
       const bc = this.fleet.carriers.blue;
       const rc = this.fleet.carriers.red;
@@ -1225,9 +1499,51 @@ export class Game {
           this.endTimer += dt || 0.0001;
           if (this.endTimer < 4.5) return;
         }
-        this.endMatch();
+        if (this.finalKill(dt)) this.endMatch();
       }
     }
+  }
+
+  /** Let the last moment play out, then show it again from outside. True when it is time for the results. */
+  private finalKill(dt: number): boolean {
+    const before = this.overT;
+    this.overT += dt;
+    if (before < 1.5 && this.overT >= 1.5 && !this.crashed && this.beginReplay(undefined, 2.2)) return false;
+    return this.overT > 1.6;
+  }
+
+  private updateMission(dt: number): void {
+    const m = this.mission!;
+    if (!m.over) m.update(dt);
+    else if (this.state !== 'results' && (this.overT < 1.6 ? this.finalKill(dt) && false : (this.overT += dt) > (m.won ? 5 : 3))) this.endMission();
+  }
+
+  private endMission(): void {
+    const m = this.mission!;
+    const s = this.settings.value;
+    this.leaveCockpit();
+    const old = s.campaign[m.def.id];
+    if (m.won) this.settings.set('campaign', { ...s.campaign, [m.def.id]: { stars: Math.max(m.stars, old?.stars ?? 0), time: Math.min(Math.round(m.time), old?.time ?? Infinity) } });
+    const i = CAMPAIGN.indexOf(m.def);
+    const st = this.fighter.stats;
+    this.menus.showDebrief({
+      def: m.def, won: m.won, reason: m.reason, stars: m.stars, bonuses: m.bonuses(), time: m.time, record: m.won && (!old || m.time < old.time),
+      stats: [['Aircraft shot down', String(st.kills)], ['Aircraft lost', String(m.losses)], ['Gun accuracy', st.shots ? Math.round((st.hits / st.shots) * 100) + '%' : 'not fired'], ['Damage dealt', String(Math.round(st.damage))]],
+      next: m.won ? (m.def.id === 'school' ? CAMPAIGN[0] : CAMPAIGN[i + 1] ?? null) : null,
+    });
+  }
+
+  /** From flying to a results screen: free the mouse, stop the noise, hide the HUD. */
+  private leaveCockpit(): void {
+    this.state = 'results';
+    this.input.captureKeys = false;
+    this.input.exitLock();
+    document.body.classList.remove('playing');
+    this.audio.setPaused(true);
+    this.audio.lockTone('off', 0);
+    this.scoreboard.hide();
+    this.menus.hideCrash();
+    this.hud.setVisible(false);
   }
 
   private terrainAssist(dt: number): void {
@@ -1287,6 +1603,11 @@ export class Game {
       this.menus.updateCrash(m ? `Blue ${m.score.blue} pilots  ·  Red ${m.score.red} pilots  ·  ${this.input.codes('cycleTarget').map(codeLabel).join('/')} switches view` : '');
       return;
     }
+    // a second or so after being shot down: how it happened
+    if (!this.replayed && !this.ejected && this.replaySince(dt) > 1.5) {
+      this.replayed = true;
+      if (this.beginReplay(this.fighter)) return;
+    }
     const note = this.livesNote();
     let pick = '';
     if (this.fleet) {
@@ -1298,12 +1619,22 @@ export class Game {
     }
     this.menus.updateCrash(`${note ? note + '  ·  ' : ''}Respawning in ${Math.max(0, Math.ceil(this.crashTimer))}${pick}`);
     if (this.crashTimer <= 0) {
+      if (this.mission && this.fighter.lives <= 0) {
+        if (!this.mission.over) this.mission.abort('No aircraft left');
+        return;
+      }
       if (this.match?.cfg.lives && this.fighter.lives <= 0) this.enterSpectate();
       else {
         this.ejected = null;
         this.respawn();
       }
     }
+  }
+
+  private deadT = 0;
+
+  private replaySince(dt: number): number {
+    return (this.deadT += dt);
   }
 
   // ---- spectating (out of lives) -------------------------------------------------------------
@@ -1359,6 +1690,15 @@ export class Game {
         this.say(left > 0 ? GROUP_LABEL[i] : `${GROUP_LABEL[i]}: EMPTY`, 1.2);
       }
     }
+    if (inp.pressed('nextWeapon')) {
+      for (let i = 1; i <= 4; i++) {
+        const g = (w.group + i) % 4;
+        if (w.remaining(GROUPS[g]) <= 0) continue;
+        w.selectGroup(g);
+        this.say(GROUP_LABEL[g], 1.2);
+        break;
+      }
+    }
     if (inp.pressed('cycleTarget')) {
       this.combat.cycleTarget(fg);
       this.say(w.target ? `TARGET  ${w.target.name.toUpperCase()}` : 'NO TARGETS IN VIEW', 1.4);
@@ -1367,7 +1707,10 @@ export class Game {
       this.combat.pickToward(fg, this.aim.aim);
       this.say(w.target ? `TARGET  ${w.target.name.toUpperCase()}` : 'NOTHING AT RETICLE', 1.4);
     }
-    if (inp.pressed('flares') && !this.combat.dispense(fg, 'flare', 3)) this.say('OUT OF FLARES', 1.2);
+    if (inp.pressed('flares')) {
+      if (this.combat.dispense(fg, 'flare', 3)) this.probe.flares++;
+      else this.say('OUT OF FLARES', 1.2);
+    }
     if (inp.pressed('chaff') && !this.combat.dispense(fg, 'chaff', 1)) this.say('OUT OF CHAFF', 1.2);
     if (w.target && inp.isDown('targetCam')) this.rig.focus = w.target.pos;
 
@@ -1380,7 +1723,7 @@ export class Game {
       if (w.remaining(kind) === 0) {
         this.say(`NO ${GROUP_LABEL[w.group]}`, 1.2);
       } else if (kind === 'bomb') {
-        this.combat.dropBomb(fg);
+        if (this.combat.dropBomb(fg)) this.probe.bombs++;
       } else {
         if (!w.target) this.combat.pickToward(fg, fg.aircraft.flight.forward(_fwd));
         if (kind === 'radar' && !(w.target && w.lock.locked)) this.say(w.target ? 'NO RADAR LOCK' : 'NO TARGET', 1.2);
@@ -1398,6 +1741,7 @@ export class Game {
     const near = this.world.nearestAirstrip(f.pos.x, f.pos.z);
     // service needs the aircraft stopped ON a friendly runway or carrier deck (the apron and open ground do not count)
     const onStrip = stopped && surf.onRunway && (surf.onDeck ? surf.deckTeam === 'blue' : near.def.team === 'blue');
+    this.onStrip = onStrip;
     this.serviceInfo = null;
     if (!onStrip || !fg.needsService()) {
       this.serviceTimer = 0;
@@ -1461,6 +1805,7 @@ export class Game {
           // a destroyed aircraft with its pilot aboard costs a life in Last Stand
           if (this.match.cfg.lives) (e.victim as Fighter).lives = Math.max(0, (e.victim as Fighter).lives - 1);
         }
+        this.missionKill(e.victim, e.killer?.id ?? -1, e.weapon);
         this.feed.unshift({ text: `${who}  ▸  ${e.victim.name}  [${e.weapon}]`, age: 0, mine, theirs });
         if (this.feed.length > 5) this.feed.pop();
         if (mine) {
@@ -1507,6 +1852,33 @@ export class Game {
     }
   }
 
+  private wingCall = 0;
+
+  /** What a kill means for the mission, the replay and the radio. */
+  private missionKill(victim: Target, killer: number, weapon: string): void {
+    const me = this.fighter;
+    const mine = killer === me.id;
+    const by = this.combat.fighters.find((f) => f.id === killer);
+    if (victim instanceof Fighter) {
+      if (by) this.replay.mark(victim, by, weapon);
+      if (this.mission && victim === me) {
+        this.mission.losses++;
+        me.lives = Math.max(0, me.lives - 1);
+      }
+      // wingmen report their kills and their losses, but not every time
+      const wing = this.skirmish?.wingmen.map((w) => w.fighter) ?? [];
+      if (by && wing.includes(by) && this.clock > this.wingCall) {
+        this.wingCall = this.clock + 12;
+        this.radio(by.name, ['Splash one.', `Got ${victim.name.replace(/ ?★+/, '')}.`, 'That one is down.', 'Bandit is burning.'][Math.floor(Math.random() * 4)]);
+      } else if (wing.includes(victim)) this.radio(victim.name, 'I am hit, getting out!');
+    }
+    if (!mine) return;
+    if (victim.kind === 'air') {
+      this.probe.airKills++;
+      if (weapon !== 'Cannon') this.probe.missileKills++;
+    } else this.probe.groundKills++;
+  }
+
   // ---- matches, scoreboard, music ---------------------------------------------------------------
 
   private scoreData(): ScoreData {
@@ -1515,7 +1887,7 @@ export class Game {
     const fighters = this.combat.fighters;
     const sum = (team: 'blue' | 'red') => fighters.filter((f) => f.team === team).reduce((n, f) => n + f.stats.kills, 0);
     return {
-      title: this.mode === 'training' ? 'TRAINING RANGE' : this.mode === 'freeflight' ? 'FREE FLIGHT' : this.mode === 'elimination' ? 'LAST STAND' : this.mode === 'carrier' ? 'CARRIER STRIKE' : 'TEAM DEATHMATCH',
+      title: this.mission ? this.mission.def.name.toUpperCase() : this.mode === 'training' ? 'TRAINING RANGE' : this.mode === 'freeflight' ? 'FREE FLIGHT' : this.mode === 'elimination' ? 'LAST STAND' : this.mode === 'carrier' ? 'CARRIER STRIKE' : 'TEAM DEATHMATCH',
       score: m ? m.score : { blue: sum('blue'), red: sum('red') },
       info: m ? (m.cfg.strike ? `CARRIER INTEGRITY   ·   BLUE ${m.score.blue}%   RED ${m.score.red}%${m.remaining !== null ? '   ·   ' + formatClock(m.remaining) : ''}` : m.cfg.lives ? `PILOTS LEFT   ·   3 LIVES EACH${m.remaining !== null ? '   ·   ' + formatClock(m.remaining) : ''}` : `FIRST TO ${m.cfg.scoreLimit}${m.remaining !== null ? '   ·   ' + formatClock(m.remaining) : ''}`) : '',
       rows: fighters.map((f) => ({
@@ -1536,15 +1908,7 @@ export class Game {
   /** The match is decided: stop the sim and show the results. */
   private endMatch(): void {
     const m = this.match!;
-    this.state = 'results';
-    this.input.captureKeys = false;
-    this.input.exitLock();
-    document.body.classList.remove('playing');
-    this.audio.setPaused(true);
-    this.audio.lockTone('off', 0);
-    this.scoreboard.hide();
-    this.menus.hideCrash();
-    this.hud.setVisible(false);
+    this.leaveCockpit();
     const outcome = m.winner === 'draw' ? 'draw' : m.winner === 'blue' ? 'win' : 'loss';
     const reason = m.cfg.strike ? `${m.reason}  ·  Blue carrier ${m.score.blue}%  ·  Red carrier ${m.score.red}%` : `${m.reason}  ·  ${m.score.blue} to ${m.score.red}`;
     this.menus.showResults({ outcome, reason, data: this.scoreData() });
@@ -1610,6 +1974,11 @@ export class Game {
   private updateMatchHud(): void {
     this.updateServiceHud();
     this.briefEl.style.opacity = this.clock < this.briefUntil ? String(Math.min(1, (this.briefUntil - this.clock) / 2)) : '0';
+    if (this.mission) {
+      const d = this.mission.def;
+      const n = d.stages.length;
+      this.missionHud.setGoals(`${d.name.toUpperCase()}   ${Math.min(this.mission.stage + 1, n)}/${n}`, this.mission.goals().map((g) => ({ ...g, text: this.input.fill(g.text), hint: this.input.fill(g.hint) })));
+    }
     const m = this.match;
     if (!m || this.state === 'results') {
       if (this.matchEl.style.display !== 'none') this.matchEl.style.display = 'none';
@@ -1748,7 +2117,7 @@ export class Game {
       list.push({ x: t.pos.x, z: t.pos.z, team: t.team, kind: 'ground', heading: 0, selected: t === sel });
     }
     for (const th of this.combat.threats(fg)) list.push({ x: th.missile.pos.x, z: th.missile.pos.z, team: 'red', kind: 'missile', heading: 0, selected: false });
-    return { x: f.pos.x, z: f.pos.z, heading: f.heading(), contacts: list };
+    return { x: f.pos.x, z: f.pos.z, heading: f.heading(), contacts: list, markers: this.mission?.markers().map((k) => ({ x: k.pos.x, z: k.pos.z, kind: k.kind })) ?? [] };
   }
 
   /** Gather the weapon / target / damage state for the combat HUD. */
@@ -1778,7 +2147,7 @@ export class Game {
       const dist = tg.pos.distanceTo(fl.pos);
       _h1.copy(tg.pos).sub(fl.pos).normalize();
       target = {
-        name: tg.name, kind: tg.kind, pos: tg.pos, dist, closing: -(_h2.copy(tg.vel).sub(fl.vel).dot(_h1)),
+        name: tg instanceof Fighter ? `${tg.name}  ${tg.aircraft.def.name}` : tg.name, kind: tg.kind, pos: tg.pos, dist, closing: -(_h2.copy(tg.vel).sub(fl.vel).dot(_h1)),
         health: tg.health(), progress: w.lock.progress, locked: w.lock.locked, tracking: w.lock.tracking,
       };
       if (dist < 2600) {
@@ -1840,6 +2209,8 @@ export class Game {
     return {
       report: dm.report().slice(0, 4),
       contacts: contacts.slice(0, 8),
+      markers: this.mission?.markers().filter((k) => k.pos !== tg?.pos).map((k) => ({ ...k, dist: k.pos.distanceTo(fl.pos) })) ?? [],
+      friends: (this.skirmish?.wingmen ?? []).filter((x) => x.fighter.alive).map((x) => ({ pos: x.fighter.pos, name: x.fighter.name, dist: x.fighter.pos.distanceTo(fl.pos) })).filter((x) => x.dist < 6000),
       maneuver,
       nearest,
       group: w.group,

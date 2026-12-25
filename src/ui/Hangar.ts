@@ -67,7 +67,7 @@ export class HangarUI {
 
     const right = el('div', 'hg-panel hg-info', this.root);
     const tabs = el('div', 'hg-tabs', right);
-    for (const [id, label] of [['specs', 'SPECS'], ['loadout', 'LOADOUT']] as const) {
+    for (const [id, label] of [['specs', 'Specs'], ['loadout', 'Weapons']] as const) {
       const b = el('button', 'hg-tab', tabs, label);
       b.addEventListener('click', () => {
         this.tab = id;
@@ -159,7 +159,7 @@ export class HangarUI {
     el('p', 'hg-blurb', this.info, a.blurb);
     const mv = MANEUVERS[a.maneuver];
     const mp = el('p', 'hg-move', this.info);
-    el('b', '', mp, 'SIGNATURE MOVE  ·  ' + mv.name.toUpperCase());
+    el('b', '', mp, 'Signature move: ' + mv.name);
     mp.append(mv.blurb);
 
     const stats = el('div', 'hg-stats', this.info);
@@ -189,7 +189,7 @@ export class HangarUI {
     if (f.thrustVectoring > 0.3) kv('Thrust vectoring', f.thrustVectoring > 0.9 ? '3D' : 'Pitch');
 
     const row = el('div', 'hg-actions', this.info);
-    const sel = el('button', 'btn primary', row, a.id === this.current ? 'SELECTED' : 'SELECT');
+    const sel = el('button', 'btn primary', row, a.id === this.current ? 'Selected' : 'Select');
     sel.addEventListener('click', () => {
       this.current = a.id;
       this.cb.select(a.id);
@@ -310,7 +310,7 @@ export class HangarUI {
 
     const row = el('div', 'hg-actions', this.info);
     row.style.marginTop = '14px';
-    const selBtn = el('button', 'btn primary', row, a.id === this.current ? 'SELECTED' : 'SELECT');
+    const selBtn = el('button', 'btn primary', row, a.id === this.current ? 'Selected' : 'Select');
     selBtn.addEventListener('click', () => {
       this.current = a.id;
       this.cb.select(a.id);

@@ -161,6 +161,7 @@ export class Combat implements FighterHooks {
   private tracerPos: Float32Array;
   private tracerCol: Float32Array;
   private tracerCount = 0;
+  private lines: LineSegments;
 
   private mats: JetMaterials;
   private flat = new BoxGeometry(1, 1, 1);
@@ -181,6 +182,7 @@ export class Combat implements FighterHooks {
     lines.frustumCulled = false;
     lines.renderOrder = 15;
     this.root.add(lines);
+    this.lines = lines;
     void this.flat;
   }
 
@@ -1021,6 +1023,17 @@ export class Combat implements FighterHooks {
       out.push({ missile: { id: m.id, kind: m.def.kind, pos: m.pos, vel: m.vel }, dist, eta: dist / Math.max(100, m.speed) });
     }
     return out.sort((a, b) => a.dist - b.dist);
+  }
+
+  /** Missiles in the air right now (replay recorder). */
+  get liveMissiles(): readonly { id: number; pos: Vector3; vel: Vector3 }[] {
+    return this.missiles;
+  }
+
+  /** Hide everything that flies on its own while a replay uses the scene. */
+  showProjectiles(on: boolean): void {
+    this.lines.visible = on;
+    for (const m of [...this.missiles, ...this.bombs, ...this.debris]) m.mesh.visible = on;
   }
 
   /** Radar locks / tracks that hostile fighters currently have on this fighter. */

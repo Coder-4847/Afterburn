@@ -9,9 +9,11 @@ export type TerrainAssist = 'off' | 'warn' | 'auto';
 export type ControlScheme = 'mouse' | 'mouse-throttle-ws';
 export type DroneMode = 'passive' | 'hostile';
 /** What you are playing: the range, an empty sky, or a team deathmatch against AI. */
-export type SortieMode = 'training' | 'freeflight' | 'tdm' | 'elimination' | 'carrier';
+export type SortieMode = 'training' | 'freeflight' | 'tdm' | 'elimination' | 'carrier' | 'mission';
 /** Carrier strike: where you appear (and re-appear) after each sortie. */
 export type CarrierSpawn = 'deck' | 'air';
+/** Who flies against (and with) you. */
+export type AiLineup = 'rookie' | 'mixed' | 'ace' | 'elite';
 export type AiSkillId = 'rookie' | 'regular' | 'ace' | 'veteran' | 'elite';
 
 export interface Settings {
@@ -48,6 +50,18 @@ export interface Settings {
   hitCam: boolean;
   /** Training-range drones: evade only, or hunt the player. */
   drones: DroneMode;
+  // campaign
+  /** The mission flown when sortie is 'mission' ('school' is the flight school). */
+  missionId: string;
+  /** Best star count and time (s) per finished mission. */
+  campaign: Record<string, { stars: number; time: number }>;
+  /** Fly missions with the weapons the briefing suggests instead of your saved loadout. */
+  missionLoadout: boolean;
+  /** Replay after you are shot down and after the deciding kill. */
+  replay: boolean;
+  // gamepad
+  padSensitivity: number;
+  padInvertY: boolean;
   // sortie setup
   mapId: string;
   sortie: SortieMode;
@@ -56,7 +70,7 @@ export interface Settings {
   teamSize: number;
   scoreLimit: number;
   timeLimit: number;
-  aiSkill: AiSkillId;
+  aiSkill: AiLineup;
   musicVolume: number;
   // accessibility
   colorblind: boolean;
@@ -72,7 +86,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  version: 4,
+  version: 5,
   quality: 'auto',
   resolutionScale: 1,
   adaptiveResolution: true,
@@ -96,13 +110,19 @@ export const DEFAULT_SETTINGS: Settings = {
   damageNumbers: true,
   hitCam: true,
   drones: 'passive',
+  missionId: 'first-light',
+  campaign: {},
+  missionLoadout: true,
+  replay: true,
+  padSensitivity: 1,
+  padInvertY: false,
   mapId: 'coral',
   sortie: 'training',
   carrierSpawn: 'deck',
   teamSize: 2,
   scoreLimit: 20,
   timeLimit: 10,
-  aiSkill: 'regular',
+  aiSkill: 'mixed',
   musicVolume: 0.5,
   colorblind: false,
   reduceMotion: false,
@@ -136,9 +156,13 @@ export class SettingsStore {
           delete saved.aiSkill;
         }
         // v4: two harder AI levels were added above Ace and every level got tougher; the old default (Rookie) moves up one
-        if ((saved.version ?? 1) < 4 && saved.aiSkill === 'rookie') saved.aiSkill = 'regular';
+        if ((saved.version ?? 1) < 4 && (saved.aiSkill as string) === 'rookie') (saved as { aiSkill: string }).aiSkill = 'regular';
         Object.assign(this.value, saved);
-        this.value.version = 4;
+        // v5: the five AI levels became line-ups
+        const old = this.value.aiSkill as string;
+        if (old === 'regular') this.value.aiSkill = 'mixed';
+        if (old === 'veteran') this.value.aiSkill = 'ace';
+        this.value.version = 5;
       }
       // older saves called the AI mode "skirmish"
       if ((this.value.sortie as string) === 'skirmish') this.value.sortie = 'tdm';
@@ -147,9 +171,9 @@ export class SettingsStore {
     }
   }
 
-  /** Back to defaults (keeps the aircraft choice and the intro flag). */
+  /** Back to defaults (keeps the aircraft choice, campaign progress and the intro flag). */
   reset(): void {
-    const keep = { aircraftId: this.value.aircraftId, seenIntro: this.value.seenIntro };
+    const keep = { aircraftId: this.value.aircraftId, seenIntro: this.value.seenIntro, campaign: this.value.campaign };
     this.value = { ...DEFAULT_SETTINGS, ...keep, bindings: {} };
     this.save();
   }

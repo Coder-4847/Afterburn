@@ -161,6 +161,18 @@ export class GameAudio implements CombatAudio {
     osc.stop(t0 + o.dur + 0.05);
   }
 
+  /** The click and hiss that opens a radio call. */
+  squelch(): void {
+    this.burst(null, { dur: 0.13, gain: 0.09, f0: 2600, f1: 1700, type: 'bandpass', q: 1.6 });
+    this.tone(null, { f0: 1250, f1: 1250, dur: 0.05, gain: 0.05, delay: 0.1 });
+  }
+
+  /** A goal was completed. */
+  chime(): void {
+    this.tone(null, { f0: 660, f1: 660, dur: 0.16, gain: 0.12 });
+    this.tone(null, { f0: 990, f1: 990, dur: 0.34, gain: 0.12, delay: 0.12 });
+  }
+
   // ---- combat sounds -------------------------------------------------------------------------
 
   gun(pos: Vector3): void {

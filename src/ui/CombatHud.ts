@@ -53,6 +53,10 @@ export interface CombatHud {
   contacts: { pos: Vector3; dist: number; selected: boolean }[];
   /** Where the nearest enemy is, relative to our nose. */
   nearest: { name: string; dist: number; bearing: number; elevation: number } | null;
+  /** Mission waypoints and targets. */
+  markers: { pos: Vector3; label: string; kind: 'go' | 'hit' | 'guard'; dist: number }[];
+  /** Wingmen: a name over each. */
+  friends: { pos: Vector3; name: string; dist: number }[];
   /** The airframe's signature move: its name, the key that flies it and whether it can be used now. */
   maneuver: { name: string; key: string; state: 'ready' | 'cooling' | 'active' | 'blocked'; note: string };
 }
@@ -202,6 +206,7 @@ export class CombatHudLayer {
     // ---- canvas ----
     c.save();
     c.shadowBlur = 3;
+    this.drawMission(c, d, cam, w, h);
     this.drawContacts(c, d, cam, w, h);
     this.drawTarget(c, d, cam, w, h);
     this.drawPipper(c, d, cam, w, h);
@@ -217,11 +222,58 @@ export class CombatHudLayer {
 
   // ---- radar picture: every hostile in range, plus a pointer to the nearest ---------------------
 
+  /** Waypoints (diamond), things to destroy (bracketed cross) and things to protect (shield), pinned to the screen edge when out of view. */
+  private drawMission(c: CanvasRenderingContext2D, d: CombatHud, cam: PerspectiveCamera, w: number, h: number): void {
+    const pt: Pt = { x: 0, y: 0 };
+    c.save();
+    c.font = '600 10px "B612 Mono", ui-monospace, Consolas, monospace';
+    c.textAlign = 'center';
+    c.shadowColor = 'rgba(0,0,0,0.85)';
+    c.shadowBlur = 3;
+    for (const f of d.friends) {
+      if (!this.project(f.pos, cam, w, h, pt)) continue;
+      c.fillStyle = P.blue;
+      c.globalAlpha = 0.85;
+      c.fillText(`${f.name.toUpperCase()}  ${this.range(f.dist)}`, pt.x, pt.y - 20);
+    }
+    let edge = 0;
+    for (const m of d.markers) {
+      const col = m.kind === 'hit' ? P.amber : P.blue;
+      const on = this.project(m.pos, cam, w, h, pt);
+      let x = pt.x;
+      let y = pt.y;
+      const inside = on && x > 50 && x < w - 50 && y > 60 && y < h - 60;
+      if (!inside) {
+        if (edge++ > 1) continue;
+        _p.copy(m.pos).applyMatrix4(cam.matrixWorldInverse);
+        const a = Math.atan2(-_p.y, _p.x);
+        const k = Math.min((w / 2 - 70) / Math.max(1e-3, Math.abs(Math.cos(a))), (h / 2 - 90) / Math.max(1e-3, Math.abs(Math.sin(a))));
+        x = w / 2 + Math.cos(a) * k;
+        y = h / 2 + Math.sin(a) * k;
+      }
+      c.globalAlpha = 0.95;
+      c.strokeStyle = c.fillStyle = col;
+      c.lineWidth = 1.8;
+      c.beginPath();
+      if (m.kind === 'go') {
+        c.moveTo(x, y - 11); c.lineTo(x + 11, y); c.lineTo(x, y + 11); c.lineTo(x - 11, y); c.closePath();
+        c.moveTo(x + 2, y); c.arc(x, y, 2, 0, 6.283);
+      } else if (m.kind === 'hit') {
+        for (const [sx, sy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { c.moveTo(x + sx * 4, y + sy * 4); c.lineTo(x + sx * 10, y + sy * 10); }
+      } else {
+        c.moveTo(x - 9, y - 9); c.lineTo(x + 9, y - 9); c.lineTo(x + 9, y + 1); c.quadraticCurveTo(x + 8, y + 9, x, y + 13); c.quadraticCurveTo(x - 8, y + 9, x - 9, y + 1); c.closePath();
+      }
+      c.stroke();
+      c.fillText(`${m.label}  ${this.range(m.dist)}`, x, y + 27);
+    }
+    c.restore();
+  }
+
   private drawContacts(c: CanvasRenderingContext2D, d: CombatHud, cam: PerspectiveCamera, w: number, h: number): void {
     const pt = { x: 0, y: 0 };
     const margin = 40;
     let arrows = 0;
-    c.font = '700 12px ui-monospace, Consolas, monospace';
+    c.font = '700 12px "B612 Mono", ui-monospace, Consolas, monospace';
     c.textAlign = 'center';
     for (const k of d.contacts) {
       if (k.selected) continue; // the selected target gets the full box
@@ -275,13 +327,13 @@ export class CombatHudLayer {
       const where = deg < 12 ? 'AHEAD' : deg > 150 ? 'BEHIND' : (n.bearing > 0 ? 'RIGHT ' : 'LEFT ') + deg + '°';
       const vert = n.elevation > 0.12 ? '  ABOVE' : n.elevation < -0.12 ? '  BELOW' : '';
       c.textAlign = 'left';
-      c.font = '600 10px ui-monospace, Consolas, monospace';
+      c.font = '600 10px "B612 Mono", ui-monospace, Consolas, monospace';
       c.fillStyle = 'rgba(232,242,247,0.6)';
       c.fillText('NEAREST ENEMY', 18, 262);
-      c.font = '600 14px ui-monospace, Consolas, monospace';
+      c.font = '600 14px "B612 Mono", ui-monospace, Consolas, monospace';
       c.fillStyle = P.foe;
       c.fillText((n.dist / 1000).toFixed(1) + ' km', 18, 280);
-      c.font = '600 12px ui-monospace, Consolas, monospace';
+      c.font = '600 12px "B612 Mono", ui-monospace, Consolas, monospace';
       c.fillText(where + vert, 18, 297);
     }
     c.textAlign = 'center';
@@ -328,7 +380,7 @@ export class CombatHudLayer {
       c.closePath();
       c.fill();
       c.restore();
-      c.font = '600 11px ui-monospace, Consolas, monospace';
+      c.font = '600 11px "B612 Mono", ui-monospace, Consolas, monospace';
       c.textAlign = 'center';
       c.fillText(this.range(t.dist), ax - Math.cos(ang) * 28, ay - Math.sin(ang) * 28);
       return;
@@ -365,11 +417,11 @@ export class CombatHudLayer {
       c.stroke();
       c.setLineDash([]);
     }
-    c.font = '600 11px ui-monospace, Consolas, monospace';
+    c.font = '600 11px "B612 Mono", ui-monospace, Consolas, monospace';
     c.textAlign = 'center';
     c.fillText(`${t.name}  ${this.range(t.dist)}`, pt.x, pt.y + s + 17);
     if (t.kind === 'air') {
-      c.font = '10px ui-monospace, Consolas, monospace';
+      c.font = '10px "B612 Mono", ui-monospace, Consolas, monospace';
       c.fillStyle = 'rgba(255,255,255,0.75)';
       c.fillText(`${t.closing >= 0 ? '▼' : '▲'} ${Math.round(Math.abs(t.closing) * 3.6)} km/h`, pt.x, pt.y + s + 30);
     }
@@ -433,7 +485,7 @@ export class CombatHudLayer {
       c.moveTo(pt.x, pt.y + s);
       c.lineTo(pt.x, pt.y + s + 5);
       c.stroke();
-      c.font = '10px ui-monospace, Consolas, monospace';
+      c.font = '10px "B612 Mono", ui-monospace, Consolas, monospace';
       c.fillStyle = P.amber;
       c.textAlign = 'center';
       c.fillText('CCIP', pt.x, pt.y + s + 18);
@@ -470,7 +522,7 @@ export class CombatHudLayer {
       if (!this.project(n.pos, cam, w, h, pt)) continue;
       const a = clamp(1.4 - n.age / 0.9, 0, 1);
       c.globalAlpha = a;
-      c.font = (n.kill ? '700 17px' : '600 13px') + ' ui-monospace, Consolas, monospace';
+      c.font = (n.kill ? '700 17px' : '600 13px') + ' "B612 Mono", ui-monospace, Consolas, monospace';
       c.fillStyle = n.kill ? P.foeLock : P.amber;
       c.fillText(n.text, pt.x, pt.y - n.age * 46 - 8);
     }
@@ -539,7 +591,7 @@ export class CombatHudLayer {
     c.lineTo(cx - 4, cy + 4);
     c.closePath();
     c.fill();
-    c.font = '9px ui-monospace, Consolas, monospace';
+    c.font = '9px "B612 Mono", ui-monospace, Consolas, monospace';
     c.textAlign = 'center';
     c.fillStyle = 'rgba(232,242,247,0.5)';
     c.fillText('RWR', cx, cy + R + 11);
@@ -588,12 +640,12 @@ export class CombatHudLayer {
     c.fillRect(x0 - bw / 2, y0, bw, bh);
     drawModules(c, d.modules, x0, y0 + 8 - minZ * k, k);
     c.globalAlpha = 1;
-    c.font = '9px ui-monospace, Consolas, monospace';
+    c.font = '9px "B612 Mono", ui-monospace, Consolas, monospace';
     c.textAlign = 'center';
     c.fillStyle = 'rgba(232,242,247,0.55)';
     c.fillText('DAMAGE', x0, y0 + bh + 11);
     if (d.fire || d.leaking) {
-      c.font = '700 10px ui-monospace, Consolas, monospace';
+      c.font = '700 10px "B612 Mono", ui-monospace, Consolas, monospace';
       const blink = Math.floor(this.time * 4) % 2 === 0;
       if (blink) {
         c.fillStyle = d.fire ? P.foeLock : P.amber;

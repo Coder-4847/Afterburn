@@ -20,6 +20,8 @@ export interface MinimapData {
   /** Radians, 0 = north, clockwise. */
   heading: number;
   contacts: Contact[];
+  /** Mission waypoints and targets. */
+  markers: { x: number; z: number; kind: 'go' | 'hit' | 'guard' }[];
 }
 
 const SMALL = 176;
@@ -254,10 +256,19 @@ export class Minimap {
     g.fill();
     g.rotate(-d.heading);
     g.fillStyle = '#5fe0ff';
-    g.font = '600 10px ui-monospace, Consolas, monospace';
+    g.font = '600 10px "B612 Mono", ui-monospace, Consolas, monospace';
     g.textAlign = 'center';
     g.fillText('N', 0, -(SMALL / 2 - 12));
     g.restore();
+  }
+
+  private drawMarker(g: CanvasRenderingContext2D, x: number, y: number, kind: 'go' | 'hit' | 'guard', r: number): void {
+    g.strokeStyle = kind === 'hit' ? P.amber : P.blue;
+    g.lineWidth = 2;
+    g.beginPath();
+    if (kind === 'hit') { g.moveTo(x - r, y - r); g.lineTo(x + r, y + r); g.moveTo(x + r, y - r); g.lineTo(x - r, y + r); }
+    else { g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath(); }
+    g.stroke();
   }
 
   private drawBig(d: MinimapData): void {
@@ -278,6 +289,7 @@ export class Minimap {
     g.stroke();
     g.setLineDash([]);
     for (const c of this.visibleContacts(d)) this.drawContact(g, { ...c, x: c.x * s, z: c.z * s }, 0, 6);
+    for (const m of d.markers) this.drawMarker(g, m.x * s, m.z * s, m.kind, 7);
     // the player
     g.translate(d.x * s, d.z * s);
     g.rotate(d.heading);
@@ -296,7 +308,7 @@ export class Minimap {
     g.strokeStyle = 'rgba(255,255,255,0.4)';
     g.lineWidth = 1;
     g.strokeRect(0.5, 0.5, W - 1, W - 1);
-    g.font = '600 11px ui-monospace, Consolas, monospace';
+    g.font = '600 11px "B612 Mono", ui-monospace, Consolas, monospace';
     g.fillStyle = '#ffffff';
     g.textAlign = 'left';
     g.shadowColor = '#000';

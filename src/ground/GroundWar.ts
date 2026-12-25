@@ -6,7 +6,7 @@ import type { Combat } from '../weapons/Combat';
 import type { Fighter } from '../weapons/Fighter';
 import { aimedRound, GUNNERY, nearestHostile } from '../weapons/gunnery';
 import { SimpleTarget } from '../weapons/Targets';
-import type { Attacker, SegHit } from '../weapons/types';
+import type { Attacker, SegHit, Team } from '../weapons/types';
 import type { Structure } from '../world/sites/Structures';
 import type { World } from '../world/World';
 
@@ -16,9 +16,9 @@ export class SiteTarget extends SimpleTarget {
   radius: number;
   rcs = 8;
 
-  constructor(readonly s: Structure) {
+  constructor(readonly s: Structure, team: Team) {
     super(s.name, s.maxHp, Infinity);
-    this.team = s.team!;
+    this.team = team;
     this.radius = Math.max(4, Math.min(20, s.reach * 0.7));
     this.pos.set(s.pos.x, s.pos.y + (s.top - s.pos.y) * 0.45, s.pos.z);
   }
@@ -66,14 +66,15 @@ export class GroundWar {
   private volcano: { pos: Vector3; r: number; acc: number } | null = null;
   private tick = 0;
 
-  constructor(private combat: Combat, private world: World, private skill: AiSkillId, private active: boolean, private smoke: ParticleSystem, private flame: ParticleSystem) {
+  constructor(private combat: Combat, private world: World, private skill: AiSkillId, private active: boolean, private smoke: ParticleSystem, private flame: ParticleSystem, claim?: (s: Structure) => Team | undefined) {
     const st = world.structures;
     st.reset();
     for (const s of st.list) {
       if (s.def.id === 'flare') this.stacks.push({ s, kind: 'flare', acc: Math.random() });
       else if (s.def.id === 'chimney') this.stacks.push({ s, kind: 'smoke', acc: Math.random() });
-      if (!s.team) continue;
-      const t = new SiteTarget(s);
+      const team = s.team ?? claim?.(s);
+      if (!team) continue;
+      const t = new SiteTarget(s, team);
       this.targets.push(t);
       this.byIndex.set(s.index, t);
     }

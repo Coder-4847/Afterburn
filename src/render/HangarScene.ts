@@ -1,4 +1,4 @@
-import {
+import { CanvasTexture, EquirectangularReflectionMapping, SRGBColorSpace,
   Color, DirectionalLight, Fog, Mesh, MeshStandardMaterial, PMREMGenerator, PerspectiveCamera, RingGeometry, Scene, CircleGeometry,
   Vector3, type Texture, type WebGLRenderer,
 } from 'three';
@@ -8,7 +8,8 @@ import { JetModel } from '../aircraft/ProceduralJet';
 import type { AircraftDef } from '../aircraft/AircraftDef';
 import { clamp, damp } from '../core/math';
 
-const BG = 0x0b0e12;
+/** Horizon haze: what the apron fades into. */
+const HAZE = 0xa5815f;
 
 /** A showroom for the hangar screen: studio lighting, a reflective floor, an orbit camera and a posed aircraft. */
 export class HangarScene {
@@ -46,11 +47,11 @@ export class HangarScene {
     pm.dispose();
     this.scene.environment = this.env;
     this.scene.environmentIntensity = 0.42;
-    this.scene.background = new Color(BG);
-    this.scene.fog = new Fog(BG, 38, 95);
+    this.scene.background = this.sky();
+    this.scene.fog = new Fog(HAZE, 34, 120);
 
-    this.key = new DirectionalLight(0xfff1de, 1.7);
-    this.key.position.set(14, 22, 10);
+    this.key = new DirectionalLight(0xffd9ae, 2.6);
+    this.key.position.set(20, 13, 12);
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(2048, 2048);
     const sc = this.key.shadow.camera;
@@ -60,21 +61,53 @@ export class HangarScene {
     sc.far = 80;
     this.key.shadow.bias = -0.0004;
     this.key.shadow.normalBias = 0.05;
-    const rim = new DirectionalLight(0x7fb2ff, 1.0);
+    const rim = new DirectionalLight(0x9fc0e8, 1.3);
     rim.position.set(-18, 7, -16);
     this.scene.add(this.key, rim);
 
     this.floor = new Mesh(
-      new CircleGeometry(60, 64).rotateX(-Math.PI / 2),
-      new MeshStandardMaterial({ color: 0x1b222b, roughness: 0.92, metalness: 0.0, envMapIntensity: 0.25 }),
+      new CircleGeometry(400, 64).rotateX(-Math.PI / 2),
+      new MeshStandardMaterial({ color: 0x33373a, roughness: 0.94, metalness: 0.0, envMapIntensity: 0.25 }),
     );
     this.floor.receiveShadow = true;
     this.ring = new Mesh(
-      new RingGeometry(15.2, 15.32, 96).rotateX(-Math.PI / 2),
-      new MeshStandardMaterial({ color: 0x0b2a33, emissive: 0x5fe0ff, emissiveIntensity: 0.9, roughness: 1 }),
+      new RingGeometry(14.9, 15.15, 96).rotateX(-Math.PI / 2),
+      new MeshStandardMaterial({ color: 0xf2b705, roughness: 0.9, envMapIntensity: 0.4 }),
     );
     this.scene.add(this.floor, this.ring);
   }
+
+  /** The apron before sunrise: a flat horizon with light behind it. */
+  private sky(): CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 16;
+    c.height = 512;
+    const g = c.getContext('2d')!;
+    const l = g.createLinearGradient(0, 0, 0, 512);
+    for (const [k, col] of [[0, '#1b2834'], [0.3, '#33495a'], [0.42, '#6f7f86'], [0.475, '#c39a6d'], [0.5, '#e0a263'], [0.502, '#a5815f'], [1, '#33373a']] as [number, string][]) l.addColorStop(k, col);
+    g.fillStyle = l;
+    g.fillRect(0, 0, 16, 512);
+    const t = new CanvasTexture(c);
+    t.mapping = EquirectangularReflectionMapping;
+    t.colorSpace = SRGBColorSpace;
+    return t;
+  }
+
+  /** In the menu the jet stands to the right of the list. */
+  private offset(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const k = this.menu && w > 760 ? 0.17 : 0;
+    if (k === this.shift && w === this.vw && h === this.vh) return;
+    this.shift = k;
+    this.vw = w;
+    this.vh = h;
+    if (k) this.camera.setViewOffset(w, h, -w * k, 0, w, h);
+    else this.camera.clearViewOffset();
+  }
+  private shift = -1;
+  private vw = 0;
+  private vh = 0;
 
   setAircraft(def: AircraftDef, teamColor: number): void {
     if (this.model) {
@@ -119,16 +152,16 @@ export class HangarScene {
   update(dt: number): void {
     this.t += dt;
     this.idle += dt;
+    this.offset();
     const L = this.def?.model.length ?? 15;
     if (this.menu) {
-      this.yaw += dt * 0.11;
-      this.pitch = 0.1 + Math.sin(this.t * 0.23) * 0.045;
-      this.distTarget = L * 2.1 + 4;
+      this.yaw += dt * 0.07;
+      this.pitch = 0.07 + Math.sin(this.t * 0.2) * 0.03;
+      this.distTarget = L * 1.45 + 4;
     } else if (this.autoRotate && this.idle > 2.5) this.yaw += dt * 0.18;
     this.dist = damp(this.dist, this.distTarget, 6, dt);
 
-    // in the menu the jet sits in the band between the title and the buttons
-    const target = new Vector3(0, this.menu ? L * 0.13 : -0.2 + L * 0.02, 0);
+      const target = new Vector3(0, this.menu ? 0.4 : -0.2 + L * 0.02, 0);
     const cp = Math.cos(this.pitch);
     this.camera.position.set(
       target.x + Math.sin(this.yaw) * cp * this.dist,
@@ -140,8 +173,8 @@ export class HangarScene {
 
     if (this.model) {
       const t = this.t;
-      const gearWant = this.menu ? false : this.gearDown;
-      const abWant = this.menu ? true : this.afterburner;
+      const gearWant = this.menu ? true : this.gearDown;
+      const abWant = this.menu ? false : this.afterburner;
       this.gear = damp(this.gear, gearWant ? 1 : 0, 3, dt);
       this.ab = damp(this.ab, abWant ? 1 : 0, 3, dt);
       this.power = damp(this.power, abWant ? 1 : 0.35, 3, dt);

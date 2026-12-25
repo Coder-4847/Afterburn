@@ -41,17 +41,24 @@ export interface SkillDef {
   assist: number;
   /** Multiplier on the damage this pilot's weapons do. */
   damage: number;
+  /** 0..1: energy fighting, yo-yos, scissors, jinking, helping a wingman. 0 = turns toward the enemy and holds the trigger. */
+  tactics: number;
+  /** Seconds before the pilot notices someone behind. */
+  tailSense: number;
 }
 
 export const SKILLS: Record<AiSkill, SkillDef> = {
-  rookie: { label: 'Rookie', reaction: 1.1, aimErr: 0.026, gunAng: 0.055, gunRange: 760, missileCool: 50, cm: 0.45, bvr: 5200, g: 0.78, thrust: 0.68, aggression: 0.5, maneuver: 0, assist: 0.45, damage: 1 },
-  regular: { label: 'Regular', reaction: 0.65, aimErr: 0.014, gunAng: 0.04, gunRange: 950, missileCool: 42, cm: 0.75, bvr: 7500, g: 0.92, thrust: 0.76, aggression: 0.65, maneuver: 0.1, assist: 0.7, damage: 1.1 },
-  ace: { label: 'Ace', reaction: 0.3, aimErr: 0.0065, gunAng: 0.028, gunRange: 1100, missileCool: 36, cm: 0.85, bvr: 10000, g: 1, thrust: 0.86, aggression: 0.8, maneuver: 0.3, assist: 0.95, damage: 1.25 },
-  veteran: { label: 'Veteran', reaction: 0.2, aimErr: 0.0038, gunAng: 0.022, gunRange: 1250, missileCool: 30, cm: 0.9, bvr: 11500, g: 1, thrust: 0.96, aggression: 0.92, maneuver: 0.55, assist: 1, damage: 1.4 },
-  elite: { label: 'Elite', reaction: 0.1, aimErr: 0.0016, gunAng: 0.018, gunRange: 1400, missileCool: 26, cm: 0.95, bvr: 13000, g: 1, thrust: 1.06, aggression: 1, maneuver: 0.85, assist: 1, damage: 1.6 },
+  rookie: { label: 'Rookie', reaction: 1.1, aimErr: 0.026, gunAng: 0.055, gunRange: 760, missileCool: 50, cm: 0.45, bvr: 5200, g: 0.78, thrust: 0.68, aggression: 0.5, maneuver: 0, assist: 0.45, damage: 1, tactics: 0, tailSense: 2.6 },
+  regular: { label: 'Regular', reaction: 0.65, aimErr: 0.014, gunAng: 0.04, gunRange: 950, missileCool: 42, cm: 0.75, bvr: 7500, g: 0.92, thrust: 0.76, aggression: 0.65, maneuver: 0.1, assist: 0.7, damage: 1.1, tactics: 0.35, tailSense: 1.2 },
+  ace: { label: 'Ace', reaction: 0.3, aimErr: 0.0065, gunAng: 0.028, gunRange: 1100, missileCool: 36, cm: 0.85, bvr: 10000, g: 1, thrust: 0.86, aggression: 0.8, maneuver: 0.3, assist: 0.95, damage: 1.2, tactics: 0.85, tailSense: 0.45 },
+  veteran: { label: 'Veteran', reaction: 0.2, aimErr: 0.0038, gunAng: 0.022, gunRange: 1250, missileCool: 30, cm: 0.9, bvr: 11500, g: 1, thrust: 0.96, aggression: 0.92, maneuver: 0.55, assist: 1, damage: 1.3, tactics: 0.95, tailSense: 0.25 },
+  elite: { label: 'Elite', reaction: 0.1, aimErr: 0.0016, gunAng: 0.018, gunRange: 1400, missileCool: 26, cm: 0.95, bvr: 13000, g: 1, thrust: 1.06, aggression: 1, maneuver: 0.85, assist: 1, damage: 1.45, tactics: 1, tailSense: 0.1 },
 };
 
-type Mode = 'patrol' | 'bvr' | 'wvr' | 'defend' | 'evade' | 'rtb' | 'strike';
+type Mode = 'patrol' | 'bvr' | 'wvr' | 'defend' | 'evade' | 'rtb' | 'strike' | 'form';
+
+/** What the flight leader asked for. */
+export type Order = 'free' | 'attack' | 'cover' | 'form';
 
 const UP = new Vector3(0, 1, 0);
 const _d = new Vector3();
@@ -107,6 +114,25 @@ export class PilotBrain implements Brain {
   /** Seconds until this pilot may throw its signature move again. */
   private moveCool = 3 + Math.random() * 6;
   private wasMoving = false;
+  /** Orders from the flight leader (the player, for wingmen). */
+  order: Order = 'free';
+  leader: Fighter | null = null;
+  /** Seat in the formation: 0 right, 1 left, 2 far right... */
+  seat = 0;
+  /** Ground target handed over by the leader. */
+  orderTarget: Target | null = null;
+  /** Missions: where to loiter instead of circling the map, and how far out an enemy is worth leaving it for. */
+  station: { x: number; z: number; alt: number; r: number } | null = null;
+  aggro = 17000;
+  private brake = false;
+  /** Seconds somebody has been behind us unnoticed. */
+  private tailT = 0;
+  private jinkT = 0;
+  private jink = new Vector3();
+  private extendT = 0;
+  private yoyoT = 0;
+  private lostT = 0;
+  private lostCool = 4;
 
   constructor(
     private combat: Combat,
@@ -130,6 +156,7 @@ export class PilotBrain implements Brain {
     this.missileCool = 14 + Math.random() * 14;
     this.moveCool = 3 + Math.random() * 6;
     this.wasMoving = false;
+    this.tailT = this.extendT = this.yoyoT = this.lostT = this.jinkT = 0;
     this.aim.snapTo(f.aircraft.flight);
   }
 
@@ -147,6 +174,12 @@ export class PilotBrain implements Brain {
     this.defendT -= dt;
     this.notchT -= dt;
     this.moveCool -= dt;
+    this.jinkT -= dt;
+    this.extendT -= dt;
+    this.yoyoT -= dt;
+    this.lostT -= dt;
+    this.lostCool -= dt;
+    this.brake = false;
     // a signature move flies itself: the script has the controls until it is over
     if (fl.maneuver) {
       this.wasMoving = true;
@@ -220,7 +253,9 @@ export class PilotBrain implements Brain {
     const needsRtb =
       f.damage.health() < 0.3 - 0.12 * sk.aggression || f.damage.fuel < 0.14 || (w.remaining('ir') + w.remaining('radar') === 0 && w.gunAmmo < 25) ||
       (this.strikeGoal !== null && strikeLeft === 0);
-    const strikeTgt = this.strikeGoal && strikeLeft > 0 ? this.strikeGoal() : null;
+    const ordered = this.order === 'attack' && this.orderTarget?.alive ? this.orderTarget : null;
+    const strikeTgt = strikeLeft > 0 ? (ordered ?? this.strikeGoal?.() ?? null) : null;
+    const forming = this.leader?.alive && !strikeTgt && (this.order === 'form' || (this.order === 'cover' && !en));
     if (evading || this.evadeT > 0) {
       this.mode = 'evade';
       if (!evading) _d.crossVectors(this.evadeLos, UP).multiplyScalar(this.evadeSide);
@@ -241,6 +276,10 @@ export class PilotBrain implements Brain {
       this.mode = 'strike';
       speed = this.strike(f, strikeTgt, dt, _d);
       ab = fl.speed < speed - 50;
+    } else if (forming) {
+      this.mode = 'form';
+      speed = this.formation(f, this.leader!, _d);
+      ab = fl.speed < speed - 30;
     } else if (en) {
       speed = this.fight(f, en, dt, _d);
       ab = fl.speed < speed - 35;
@@ -258,8 +297,9 @@ export class PilotBrain implements Brain {
       if (o === f || o.team !== f.team || !o.alive) continue;
       _p.copy(f.pos).sub(o.pos);
       const d = _p.length();
-      if (d > 320 || d < 1) continue;
-      const k = (1 - d / 320) * (1 - d / 320) / d;
+      const room = this.mode === 'form' ? 55 : 320;
+      if (d > room || d < 1) continue;
+      const k = (1 - d / room) * (1 - d / room) / d;
       sx += _p.x * k;
       sy += _p.y * k;
       sz += _p.z * k;
@@ -313,7 +353,8 @@ export class PilotBrain implements Brain {
     c.throttle = clamp(0.6 + (speed - fl.speed) * 0.02, 0.2, 1);
     c.afterburner = ab || fl.speed < speed - 70 || (edgeK > 0.6 && fl.speed < 300);
     c.gearDown = false;
-    c.airbrake = false;
+    c.airbrake = this.brake;
+    if (this.brake) c.afterburner = false;
   }
 
   // ---- strike run ------------------------------------------------------------------------------
@@ -378,6 +419,17 @@ export class PilotBrain implements Brain {
   // ---- target selection ----------------------------------------------------------------------
 
   private pickEnemy(f: Fighter): Fighter | null {
+    if (this.lostT > 0) return null;
+    if (this.order === 'form') return null;
+    const lead = this.order === 'attack' && this.leader ? this.leader.weapons.target : null;
+    if (lead && lead.kind === 'air' && lead.alive && lead.team !== f.team && 'damage' in lead) {
+      if (this.enemy !== lead) {
+        f.weapons.target = lead;
+        f.weapons.lock.progress = 0;
+        f.weapons.lock.locked = false;
+      }
+      return (this.enemy = lead as Fighter);
+    }
     if (this.scanT > 0 && this.enemy?.alive) return this.enemy;
     this.scanT = 0.8 + Math.random() * 0.4;
     const fl = f.aircraft.flight;
@@ -388,7 +440,8 @@ export class PilotBrain implements Brain {
       if (o.team === f.team || !o.alive) continue;
       _r.copy(o.pos).sub(f.pos);
       const d = _r.length();
-      if (d > 17000) continue;
+      if (d > this.aggro && o.weapons.target !== f) continue;
+      if (this.order === 'cover' && this.leader && o.weapons.target !== this.leader && o.pos.distanceTo(this.leader.pos) > 4500) continue;
       const ang = Math.acos(clamp(_f.dot(_r) / (d || 1), -1, 1));
       let score = d * (1 + ang / Math.PI);
       // others already on this target make it less attractive
@@ -398,7 +451,10 @@ export class PilotBrain implements Brain {
       }
       if (o.isPlayer) score -= 300 + 700 * this.sk.aggression; // the human is who the fight is for: come to them
       if (o.weapons.target === f) score -= 1500; // someone shooting at us comes first
-      else if (o.weapons.target && o.weapons.target.team === f.team && o.weapons.target.kind === 'air') score -= 800; // peel one off a teammate
+      else if (o.weapons.target && o.weapons.target.team === f.team && o.weapons.target.kind === 'air') score -= 500 + 2000 * this.sk.tactics; // peel one off a teammate
+      if (this.order === 'cover' && o.weapons.target === this.leader) score -= 5000;
+      // a beginner stays glued to the first jet it saw
+      if (o === this.enemy) score -= 400 + 5000 * Math.max(0, 0.5 - this.sk.tactics);
       score -= (1 - o.damage.health()) * 1200; // a hurt jet is a kill waiting to happen
       if (score < bs) {
         bs = score;
@@ -541,15 +597,43 @@ export class PilotBrain implements Brain {
   // ---- behaviours ----------------------------------------------------------------------------
 
   private patrol(f: Fighter, dt: number, out: Vector3): number {
-    const R = this.boundary * 0.45;
-    const tx = this.center.x + Math.cos(this.patrolAngle) * R;
-    const tz = this.center.z + Math.sin(this.patrolAngle) * R;
+    const st = this.station;
+    const R = st ? st.r : this.boundary * 0.45;
+    const tx = (st ?? this.center).x + Math.cos(this.patrolAngle) * R;
+    const tz = (st ?? this.center).z + Math.sin(this.patrolAngle) * R;
     _p.set(tx - f.pos.x, 0, tz - f.pos.z);
-    if (_p.length() < 1400) this.patrolAngle += 0.6;
+    if (_p.length() < Math.min(1400, R * 0.6 + 300)) this.patrolAngle += 0.6;
     out.copy(_p).normalize();
-    out.y = clamp((this.patrolAlt - f.pos.y) / 400, -0.3, 0.3);
+    out.y = clamp(((st ? st.alt : this.patrolAlt) - f.pos.y) / 400, -0.3, 0.3);
     void dt;
     return f.aircraft.flight.def.flight.maxSpeed * 0.45;
+  }
+
+  /** Hold a place in a loose finger-four beside the leader: match the leader's velocity and close the gap gently. */
+  private formation(f: Fighter, lead: Fighter, out: Vector3): number {
+    const lf = lead.aircraft.flight;
+    const row = Math.floor(this.seat / 2) + 1;
+    const side = this.seat % 2 === 0 ? 1 : -1;
+    _v.copy(lf.vel);
+    const sp = _v.length();
+    if (sp < 60) {
+      // the leader is on the ground or stopped: circle overhead
+      const a = f.clock * 0.18 + this.seat;
+      out.set(lead.pos.x + Math.cos(a) * 1300 - f.pos.x, lead.pos.y + 700 - f.pos.y, lead.pos.z + Math.sin(a) * 1300 - f.pos.z).normalize();
+      return 170;
+    }
+    _v.multiplyScalar(1 / sp);
+    _r.crossVectors(_v, UP).normalize();
+    _p.copy(lead.pos).addScaledVector(_r, side * 85 * row).addScaledVector(_v, -65 * row).sub(f.pos);
+    _p.y += 8 * row;
+    const along = _p.dot(_v);
+    const far = _p.length();
+    // aim ahead of the slot, further ahead the closer we are, so the turn-in is smooth
+    out.copy(_v).multiplyScalar(260 + far * 0.35).add(_p);
+    if (along < -120 && far < 900) out.copy(_v).addScaledVector(_p, 0.0015).normalize();
+    out.normalize();
+    this.brake = along < -60 && f.aircraft.flight.speed > sp + 12;
+    return clamp(sp + clamp(along * 0.28, -70, 190), 95, f.aircraft.flight.def.flight.maxSpeed * 0.9);
   }
 
   private goHome(f: Fighter, out: Vector3): number {
@@ -609,7 +693,17 @@ export class PilotBrain implements Brain {
 
     // someone on my tail, close, and shooting at me? break
     const enF = _v.set(0, 0, -1).applyQuaternion(en.aircraft.flight.quat);
-    const onTail = dist < 2200 && los.dot(_f) < -0.35 && enF.dot(los) < -0.55 && en.weapons.target === f;
+    // the danger is whoever is behind us, which need not be the jet we are chasing
+    let hunter: Fighter | null = dist < 2200 && los.dot(_f) < -0.35 && enF.dot(los) < -0.55 && en.weapons.target === f ? en : null;
+    if (!hunter && sk.tactics > 0.3) for (const o of this.combat.fighters) {
+      if (o.team === f.team || !o.alive || o.weapons.target !== f) continue;
+      _t.copy(o.pos).sub(f.pos);
+      const od = _t.length();
+      if (od > 1700 || _t.dot(_f) > -0.4 * od) continue;
+      if (_v.set(0, 0, -1).applyQuaternion(o.aircraft.flight.quat).dot(_t) < -0.7 * od) hunter = o;
+    }
+    this.tailT = hunter ? this.tailT + dt : 0;
+    const onTail = this.tailT > sk.tailSense;
     if (onTail && this.defendT <= 0 && this.mode !== 'defend') {
       this.defendT = 2.2 + Math.random();
       this.breakSide = Math.random() < 0.5 ? -1 : 1;
@@ -624,6 +718,7 @@ export class PilotBrain implements Brain {
           return Math.min(maxV * 0.8, 380);
         }
       }
+      if (hunter && sk.tactics > 0.3) return this.outfly(f, hunter, out);
       // hard turn across the attacker's nose, pulling down a little to keep energy
       out.crossVectors(los, UP).multiplyScalar(this.breakSide);
       out.y = -0.25 + (sk.aggression > 0.78 ? Math.sin(f.clock * 2.7) * 0.3 : 0);
@@ -639,6 +734,11 @@ export class PilotBrain implements Brain {
       out.copy(_r).addScaledVector(en.vel, clamp(dist / 900, 0, 6) * 0.5).normalize();
       // approach roughly level, matching the target's altitude gently: a straight line to a jet far above is a zoom climb
       out.y = clamp(out.y, -0.18, 0.18) + clamp((en.pos.y - f.pos.y) / 2500, -0.1, 0.1);
+      // good pilots arrive from the side and a little high, and a pair arrives from both sides
+      if (sk.tactics > 0.6 && dist > 5200) {
+        out.applyAxisAngle(UP, this.breakSide * 24 * DEG);
+        out.y += clamp((en.pos.y + 500 - f.pos.y) / 4000, 0, 0.12);
+      }
       if (this.crank > 0) {
         // turn ~40 degrees off the target after launching: the missile keeps its datalink, we keep distance
         out.applyAxisAngle(UP, this.crankSide * 38 * DEG);
@@ -676,8 +776,16 @@ export class PilotBrain implements Brain {
       out.addScaledVector(en.vel, -0.0008 * dist).normalize();
     }
 
+    const tactic = sk.tactics > 0 ? this.energyFight(f, en, dist, angLos, los, out) : 0;
+    // beginners lose sight of a jet that crosses behind them, and fly straight while they look for it
+    if (sk.tactics < 0.3 && angLos > 105 * DEG && dist > 700 && this.lostCool <= 0) {
+      this.lostT = 1.4 + Math.random() * 1.8;
+      this.lostCool = 9 + Math.random() * 8;
+      this.scanT = 0;
+    }
+
     // two jets chasing each other tend to spiral upward together: cap the climb, harder the higher we are
-    const climbCap = clamp(0.35 - (f.pos.y - 2200) / 3500, -0.12, 0.35);
+    const climbCap = clamp((this.yoyoT > 0 ? 0.7 : 0.35) - (f.pos.y - 2200) / 3500, -0.12, 0.7);
     if (out.y > climbCap) {
       out.y = climbCap;
       out.normalize();
@@ -713,6 +821,90 @@ export class PilotBrain implements Brain {
       out.y = Math.min(out.y, -0.12);
       out.normalize();
     }
+    if (tactic > 0) return tactic;
     return angLos > 40 * DEG ? corner : clamp(en.vel.length() + 40 + (dist - 500) * 0.05, corner, Math.min(maxV * 0.62, 360));
+  }
+
+  /**
+   * What separates an ace from a beginner in a turning fight: spend height and speed on purpose. Adjusts the aim direction and
+   * returns the speed to fly, or 0 to leave the normal rules in charge.
+   */
+  private energyFight(f: Fighter, en: Fighter, dist: number, angLos: number, los: Vector3, out: Vector3): number {
+    const sk = this.sk;
+    const fl = f.aircraft.flight;
+    const maxV = fl.def.flight.maxSpeed;
+    const closing = -_t.copy(en.vel).sub(fl.vel).dot(los);
+    const enF = _v.set(0, 0, -1).applyQuaternion(en.aircraft.flight.quat);
+    const threatened = enF.dot(los) < -0.6 && dist < 1800;
+    // out of speed with nobody pointing at us: unload, run downhill and come back with energy
+    if (this.extendT <= 0 && fl.speed < maxV * 0.27 && !threatened && dist > 600 && Math.random() < sk.tactics * 0.03) this.extendT = 3.2;
+    if (this.extendT > 0) {
+      if (threatened) this.extendT = 0;
+      fl.forward(out);
+      out.y = fl.agl > 1100 ? -0.22 : 0.02;
+      out.normalize();
+      return maxV * 0.75;
+    }
+    // coming in too fast on a turning target: high yo-yo, pull up out of the plane, roll back down on to the tail
+    if (this.yoyoT <= -2 && dist < 1000 && dist > 200 && closing > 95 && angLos < 50 * DEG && en.aircraft.flight.gLoad > 3 && Math.random() < sk.tactics * 0.12) this.yoyoT = 1.1 + Math.random() * 0.5;
+    if (this.yoyoT > 0) {
+      out.y += 0.65;
+      out.normalize();
+      return maxV * 0.42;
+    }
+    // sitting too close behind: throttle back instead of flying past
+    if (dist < 480 && closing > 25 && angLos < 30 * DEG && en.vel.dot(fl.vel) > 0) {
+      this.brake = sk.tactics > 0.6 && closing > 45;
+      return clamp(en.vel.length() - 6, maxV * 0.28, maxV);
+    }
+    // the target is turning across us and we cannot pull lead: follow its path instead of cutting the corner and overshooting
+    if (dist < 1300 && angLos > 35 * DEG && angLos < 100 * DEG && sk.tactics > 0.6) {
+      out.copy(en.pos).addScaledVector(en.vel, -clamp(dist / 1800, 0.15, 0.6)).sub(f.pos).normalize();
+      // nose low if we are the slower jet: gravity helps the turn
+      out.y += fl.speed < en.vel.length() - 15 && fl.agl > 900 ? -0.18 : 0.04;
+      out.normalize();
+    }
+    return 0;
+  }
+
+  /** Somebody is behind and can shoot: break, jink out of the gun line, and make them fly past. */
+  private outfly(f: Fighter, h: Fighter, out: Vector3): number {
+    const sk = this.sk;
+    const fl = f.aircraft.flight;
+    const maxV = fl.def.flight.maxSpeed;
+    const los = _p.copy(h.pos).sub(f.pos);
+    const d = los.length();
+    los.multiplyScalar(1 / (d || 1));
+    const aim = -_v.set(0, 0, -1).applyQuaternion(h.aircraft.flight.quat).dot(los);
+    const closing = -_t.copy(h.vel).sub(fl.vel).dot(los);
+    if (d < 650 && closing > 15 && sk.tactics > 0.6) {
+      // scissors: slow down, reverse across the nose each time they slide out to one side
+      this.brake = fl.speed > maxV * 0.3;
+      if (this.jinkT <= 0) {
+        this.jinkT = 1.1 + Math.random() * 0.5;
+        this.breakSide = this.breakSide > 0 ? -1 : 1;
+      }
+      fl.forward(_f);
+      out.crossVectors(_f, UP).multiplyScalar(this.breakSide * 0.9).add(_f);
+      out.y = clamp(0.25 - _f.y, -0.2, 0.4);
+      out.normalize();
+      return maxV * 0.3;
+    }
+    if (d < 1100 && aim > 0.985) {
+      // in the gun sight: a new direction every half second or so, never in the same plane twice
+      if (this.jinkT <= 0) {
+        this.jinkT = 0.85 - 0.35 * sk.tactics + Math.random() * 0.35;
+        const a = Math.random() * 6.283;
+        this.jink.set(Math.cos(a), Math.sin(a) * (fl.agl > 900 ? 1 : 0.4), Math.random() < 0.5 ? -1 : 1);
+      }
+      fl.forward(_f);
+      _r.crossVectors(_f, UP).normalize();
+      out.copy(_f).multiplyScalar(0.55).addScaledVector(_r, this.jink.x).addScaledVector(UP, this.jink.y * 0.8).normalize();
+      return Math.min(maxV * 0.8, 380);
+    }
+    out.crossVectors(los, UP).multiplyScalar(this.breakSide);
+    out.y = fl.agl > 1200 ? -0.3 : 0;
+    out.normalize();
+    return Math.min(maxV * 0.8, 380);
   }
 }

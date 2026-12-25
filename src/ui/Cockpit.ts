@@ -4,7 +4,7 @@ import type { HudData } from './Hud';
 import { drawModules } from './CombatHud';
 import { palette as P } from './palette';
 
-const MONO = 'ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace';
+const MONO = '"B612 Mono", ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace';
 const TAU = Math.PI * 2;
 /** Dial sweep: from 7:30 clockwise through 12 to 4:30 (270 degrees). */
 const A0 = 0.75 * Math.PI;

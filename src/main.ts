@@ -1,3 +1,5 @@
+import './ui/fonts.css';
+import './ui/menu.css';
 import './ui/style.css';
 import { Game } from './core/Game';
 
@@ -8,9 +10,9 @@ game.init().catch((err) => {
   console.error(err);
   const ui = document.getElementById('ui')!;
   ui.style.pointerEvents = 'auto';
-  ui.innerHTML = `<div class="overlay solid"><div class="panel"><p class="brand">AFTERBURN</p><h1 class="title">Could not start</h1><p class="sub">${String(
+  ui.innerHTML = `<div class="scr narrow"><header class="scr-head"><h1>Could not start</h1></header><div class="scr-body"><p class="lead">${String(
     err && (err as Error).message ? (err as Error).message : err,
-  )}</p><p class="sub">AFTERBURN needs a browser with WebGL2 enabled (current Chrome, Edge, Firefox or Safari).</p></div></div>`;
+  )}</p><p class="lead">AFTERBURN needs a browser with WebGL2 enabled (current Chrome, Edge, Firefox or Safari).</p></div></div>`;
 });
 
 if (import.meta.env.DEV) {

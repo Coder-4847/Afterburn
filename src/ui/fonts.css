@@ -1,0 +1,7 @@
+/* B612 was drawn for Airbus cockpit displays; Barlow Condensed follows road and apron signs. Both under the SIL Open Font License (assets/fonts). */
+@font-face { font-family: 'B612'; font-weight: 400; font-display: swap; src: url('../assets/fonts/b612-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'B612'; font-weight: 700; font-display: swap; src: url('../assets/fonts/b612-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'B612 Mono'; font-weight: 400; font-display: swap; src: url('../assets/fonts/b612-mono-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'B612 Mono'; font-weight: 600 700; font-display: swap; src: url('../assets/fonts/b612-mono-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow Condensed'; font-weight: 500; font-display: swap; src: url('../assets/fonts/barlow-condensed-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow Condensed'; font-weight: 600 800; font-display: swap; src: url('../assets/fonts/barlow-condensed-latin-600-normal.woff2') format('woff2'); }

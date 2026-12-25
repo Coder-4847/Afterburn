@@ -2,19 +2,21 @@ import { Vector3, type Scene } from 'three';
 import { Aircraft } from '../aircraft/Aircraft';
 import { TrailEmitter } from '../aircraft/Trails';
 import type { AircraftDef } from '../aircraft/AircraftDef';
-import type { AiSkillId } from '../core/Settings';
-import { AIRCRAFT_LIST } from '../data/aircraft';
+import type { FlightDef } from '../campaign/types';
+import type { AiLineup, AiSkillId } from '../core/Settings';
+import { AIRCRAFT_LIST, getAircraft } from '../data/aircraft';
 import { DIFFICULTIES } from '../data/difficulty';
 import type { AirstripDef, MapDef } from '../data/maps/types';
 import { DEG } from '../core/math';
 import type { Fleet } from '../naval/Fleet';
-import { presetLoadout } from '../data/stations';
+import { presetLoadout, type PresetName } from '../data/stations';
 import type { SurfaceInfo } from '../flight/FlightModel';
 import type { ParticleSystem } from '../render/Particles';
 import type { Combat } from '../weapons/Combat';
 import { Fighter } from '../weapons/Fighter';
-import type { Team } from '../weapons/types';
+import type { Target, Team } from '../weapons/types';
 import { palette } from '../ui/palette';
+import { callsign, pilotSkill } from './lineup';
 import { PilotBrain, SKILLS } from './Pilot';
 
 const _surf: SurfaceInfo = { height: 0, onRunway: false, onApron: false };
@@ -25,12 +27,14 @@ interface Slot {
   trail: TrailEmitter;
   team: Team;
   index: number;
+  /** Mission flight this pilot belongs to. */
+  group: string;
 }
 
 /**
  * Populates a map with AI fighters on both sides: wingmen for the player's team (Blue) and opponents (Red). Each slot has
  * a fixed airframe, a PilotBrain, and respawns near one of its team's airstrips a few seconds after it dies.
- * Phase 5 builds the real game modes (team sizes, scoring, win conditions) on top of this.
+ * Missions add their own flights instead (addFlight).
  */
 export class Skirmish {
   private slots: Slot[] = [];
@@ -39,7 +43,7 @@ export class Skirmish {
   /** Carrier strike: the two carrier groups (AI starts beside its carrier and rearms on its deck). */
   private fleet: Fleet | null = null;
 
-  constructor(private combat: Combat, private scene: Scene, private smoke: ParticleSystem, private map: MapDef, private skill: AiSkillId) {
+  constructor(private combat: Combat, private scene: Scene, private smoke: ParticleSystem, private map: MapDef, private lineup: AiLineup, private leader: Fighter | null = null) {
     let top = 0;
     const b = map.boundary;
     for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) top = Math.max(top, combat.env.surfaceAt((i / 8) * b, (j / 8) * b, _surf).height);
@@ -64,16 +68,32 @@ export class Skirmish {
   private add(team: Team, index: number, count: number): void {
     const pool = this.pool(team);
     const def = pool[Math.floor(Math.random() * pool.length)];
-    const ac = new Aircraft(def, DIFFICULTIES.standard, team === 'blue' ? palette.blueHex : palette.redHex);
-    this.scene.add(ac.object);
-    const f = new Fighter(`${def.name} ${team === 'blue' ? 'B' : 'R'}${index + 1}`, team, ac, false);
-    // AI flies the dogfighter load (mostly heat-seekers): fights end up close, where the cannon matters
     // carrier strike: about a third of each side carries bombs and goes for the other carrier
     const striker = !!this.fleet && (index % 3 === 1 || count === 1);
-    f.loadout.items = presetLoadout(f.loadout.arm, striker ? 'Strike' : 'Dogfighter');
+    const skill = pilotSkill(this.lineup, team, index);
+    const star = this.lineup === 'mixed' && skill === 'ace' ? ' ★' : '';
+    // AI flies the dogfighter load (mostly heat-seekers): fights end up close, where the cannon matters
+    const slot = this.make(team, index, def, skill, callsign(team, index) + star, striker ? 'Strike' : 'Dogfighter');
+    if (striker) {
+      const foe: Team = team === 'blue' ? 'red' : 'blue';
+      this.setGoal(slot, () => {
+        const c = this.fleet?.carriers[foe];
+        return c && c.alive ? c : null;
+      });
+    }
+    if (team === 'blue' && index < 3) this.follow(slot, index);
+    this.place(slot, count);
+  }
+
+  /** The aircraft, its pilot and its weapons. The caller puts it somewhere. */
+  private make(team: Team, index: number, def: AircraftDef, skill: AiSkillId, name: string, load: PresetName, group = ''): Slot {
+    const ac = new Aircraft(def, DIFFICULTIES.standard, team === 'blue' ? palette.blueHex : palette.redHex);
+    this.scene.add(ac.object);
+    const f = new Fighter(name, team, ac, false);
+    f.loadout.items = presetLoadout(f.loadout.arm, load);
     f.weapons.rearm();
     f.mountVisuals();
-    const sk = SKILLS[this.skill];
+    const sk = SKILLS[skill];
     f.aimAssist = sk.assist;
     f.damageOut = sk.damage;
     f.aiThrust = sk.thrust;
@@ -86,20 +106,70 @@ export class Skirmish {
       };
       homes = [deck];
     }
-    const brain = new PilotBrain(this.combat, SKILLS[this.skill], homes, { x: 0, z: 0 }, this.cruise + (index % 3) * 220, this.map.boundary);
-    if (striker && f.weapons.remaining('bomb') + f.weapons.remaining('rocket') > 0) {
-      const foe: Team = team === 'blue' ? 'red' : 'blue';
-      brain.strikeGoal = () => {
-        const c = this.fleet?.carriers[foe];
-        return c && c.alive ? c : null;
-      };
-      brain.endRunInit();
-    }
+    const brain = new PilotBrain(this.combat, sk, homes, { x: 0, z: 0 }, this.cruise + (index % 3) * 220, this.map.boundary);
     f.brain = brain;
     this.combat.addFighter(f);
-    const slot: Slot = { fighter: f, brain, trail: new TrailEmitter(this.smoke), team, index };
+    const slot: Slot = { fighter: f, brain, trail: new TrailEmitter(this.smoke), team, index, group };
     this.slots.push(slot);
-    this.place(slot, count);
+    return slot;
+  }
+
+  private setGoal(s: Slot, goal: () => Target | null): void {
+    const w = s.fighter.weapons;
+    if (w.remaining('bomb') + w.remaining('rocket') <= 0) return;
+    s.brain.strikeGoal = goal;
+    s.brain.endRunInit();
+  }
+
+  private follow(s: Slot, seat: number): void {
+    s.brain.leader = this.leader;
+    s.brain.seat = seat;
+  }
+
+  /** Missions: one flight, in formation, where the mission says. */
+  addFlight(d: FlightDef, leader: Fighter, goal: (() => Target | null) | null): void {
+    this.leader = leader;
+    const h = d.hdg * DEG;
+    const fx = Math.sin(h);
+    const fz = -Math.cos(h);
+    const wings = this.wingmen.length;
+    d.jets.forEach((id, i) => {
+      const skill = Array.isArray(d.skill) ? d.skill[i % d.skill.length] : d.skill;
+      const s = this.make(d.team, i, getAircraft(id), skill, d.names?.[i] ?? callsign(d.team, this.slots.length), d.loadout ?? 'Dogfighter', d.id);
+      s.fighter.lives = 0; // no second aircraft
+      if (d.station) s.brain.station = { ...d.station, alt: d.alt + i * 90 };
+      if (d.aggro) s.brain.aggro = d.aggro;
+      if (goal) this.setGoal(s, goal);
+      if (d.wing) this.follow(s, wings + i);
+      const row = Math.ceil(i / 2);
+      const side = (i % 2 === 0 ? 1 : -1) * row * 110;
+      this.launch(s, d.x - fx * row * 90 - fz * side, d.z - fz * row * 90 + fx * side, d.alt + i * 12, h, 200, 380);
+    });
+  }
+
+  private launch(s: Slot, x: number, z: number, alt: number, heading: number, speed: number, clear: number): void {
+    const f = s.fighter;
+    const ground = this.combat.env.surfaceAt(x, z, _surf).height;
+    f.reset();
+    f.aircraft.flight.reset(new Vector3(x, Math.max(alt, ground + clear), z), heading, speed, false, 0.75);
+    f.aircraft.syncVisual(1, 0);
+    s.brain.reset(f);
+    s.trail.reset();
+  }
+
+  /** The player changed aircraft: wingmen follow the new one. */
+  setLeader(f: Fighter): void {
+    this.leader = f;
+    for (const s of this.slots) if (s.brain.leader) s.brain.leader = f;
+  }
+
+  flight(id: string): Fighter[] {
+    return this.slots.filter((s) => s.group === id).map((s) => s.fighter);
+  }
+
+  /** AI pilots on the player's wing. */
+  get wingmen(): { fighter: Fighter; brain: PilotBrain }[] {
+    return this.slots.filter((s) => s.brain.leader);
   }
 
   /** Put a fighter in the air above one of its team's airstrips, heading for the middle of the map. */
@@ -117,14 +187,7 @@ export class Skirmish {
       const out = 1100 + 180 * Math.floor(s.index / 2);
       const x = own.pos.x + ux * out - uz * side;
       const z = own.pos.z + uz * out + ux * side;
-      const ground = this.combat.env.surfaceAt(x, z, _surf).height;
-      const alt = Math.max(this.cruise + 100 * (s.index % 4), ground + 450);
-      const f = s.fighter;
-      f.reset();
-      f.aircraft.flight.reset(new Vector3(x, alt, z), Math.atan2(ux, -uz), 200, false, 0.75);
-      f.aircraft.syncVisual(1, 0);
-      s.brain.reset(f);
-      s.trail.reset();
+      this.launch(s, x, z, this.cruise + 100 * (s.index % 4), Math.atan2(ux, -uz), 200, 450);
       return;
     }
     const strips = this.map.airstrips.filter((a) => a.team === s.team);
@@ -141,14 +204,7 @@ export class Skirmish {
     const out = len * 0.52 + 250 * k;
     const x = strip.x + dx * out - dz * side;
     const z = strip.z + dz * out + dx * side;
-    const ground = this.combat.env.surfaceAt(x, z, _surf).height;
-    const alt = Math.max(this.cruise + 120 * (k % 4), ground + 500);
-    const f = s.fighter;
-    f.reset();
-    f.aircraft.flight.reset(new Vector3(x, alt, z), Math.atan2(dx, -dz), 205, false, 0.75);
-    f.aircraft.syncVisual(1, 0);
-    s.brain.reset(f);
-    s.trail.reset();
+    this.launch(s, x, z, this.cruise + 120 * (k % 4), Math.atan2(dx, -dz), 205, 500);
     void count;
   }
 
