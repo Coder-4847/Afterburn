@@ -20,7 +20,7 @@ export const J16: AircraftDef = {
   flight: {
     stallSpeed: 60, maxSpeed: 640, twMil: 0.64, twAb: 1.05,
     pitchRate: 0.64, rollRate: 3.1, yawRate: 0.38, gLimit: 8.5, aoaStall: 28,
-    gearHeight: 2.6, bellyHeight: 1.3, energyBleed: 1.1, thrustVectoring: 0,
+    gearHeight: 2.6, bellyHeight: 1.3, energyBleed: 1.1, thrustVectoring: 0, stiffness: 0.38,
   },
   ratings: { speed: 4, agility: 3, firepower: 5, durability: 5, stealth: 1 },
   hp: 140, rcs: 3.0,
@@ -61,6 +61,6 @@ export const J16: AircraftDef = {
       ...windows([[0.0, 0.5, 8.4, 0.1]]),
     ],
     gear: { mainX: 1.75, mainZ: 0.55, noseZ: 0.18, mainR: 0.4, noseR: 0.24 },
-    colors: { body: 0x7f8b9a, accent: 0xffd23a, dark: 0x30363d, camo: 0x586578 },
+    colors: { body: 0x4d5661, accent: 0xffd23a, dark: 0x23282e, camo: 0x39414b, belly: 0x5c6671, pattern: 3 },
   },
 };

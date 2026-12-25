@@ -20,7 +20,7 @@ export interface CombatHud {
   bingo: boolean;
   health: number;
   /** Damage silhouette: top-down rectangles per module (x right, z forward is up the screen). */
-  modules: { ratio: number; gone: boolean; rects: number[][] }[];
+  modules: { ratio: number; gone: boolean; /** Inside the airframe (engine, tanks, pilot...). */ inner: boolean; /** Plan view in metres (x, z). */ path: Path2D | null; rects: number[][] }[];
   fire: boolean;
   leaking: boolean;
   target: {
@@ -586,33 +586,7 @@ export class CombatHudLayer {
     c.shadowBlur = 0;
     c.fillStyle = 'rgba(6,10,14,0.4)';
     c.fillRect(x0 - bw / 2, y0, bw, bh);
-    const sx = (x: number) => x0 + x * k;
-    const sz = (z: number) => y0 + 8 + (z - minZ) * k;
-    for (let i = d.modules.length - 1; i >= 0; i--) {
-      const m = d.modules[i];
-      const col = m.gone ? P.foeLock : m.ratio > 0.6 ? P.ok : m.ratio > 0.3 ? P.amber : P.foeLock;
-      for (const r of m.rects) {
-        const x = sx(r[0]);
-        const z = sz(r[1]);
-        const rw = Math.max(2, (r[2] - r[0]) * k);
-        const rh = Math.max(2, (r[3] - r[1]) * k);
-        if (m.gone) {
-          c.setLineDash([2, 2]);
-          c.strokeStyle = col;
-          c.globalAlpha = 0.8;
-          c.strokeRect(x, z, rw, rh);
-          c.setLineDash([]);
-        } else {
-          c.fillStyle = col;
-          c.globalAlpha = 0.28 + 0.5 * (1 - m.ratio < 0 ? 0 : m.ratio);
-          c.fillRect(x, z, rw, rh);
-          c.globalAlpha = 0.75;
-          c.strokeStyle = col;
-          c.lineWidth = 1;
-          c.strokeRect(x, z, rw, rh);
-        }
-      }
-    }
+    drawModules(c, d.modules, x0, y0 + 8 - minZ * k, k);
     c.globalAlpha = 1;
     c.font = '9px ui-monospace, Consolas, monospace';
     c.textAlign = 'center';
@@ -628,4 +602,25 @@ export class CombatHudLayer {
     }
     c.restore();
   }
+}
+
+/** Damage plan view shared by the HUD and the cockpit display: the airframe's real outline, internals lit only once they are hurt. */
+export function drawModules(c: CanvasRenderingContext2D, mods: CombatHud['modules'], x0: number, y0: number, k: number): void {
+  const colour = (m: CombatHud['modules'][number]): string => (m.gone ? P.foeLock : m.ratio > 0.85 ? 'rgba(170,196,210,1)' : m.ratio > 0.4 ? P.amber : P.foeLock);
+  c.save();
+  c.translate(x0, y0);
+  c.scale(k, k);
+  for (const m of mods) {
+    if (!m.path) continue;
+    c.fillStyle = colour(m);
+    c.globalAlpha = m.gone ? 0.13 : 0.42 + 0.45 * (1 - m.ratio);
+    c.fill(m.path);
+  }
+  for (const m of mods) {
+    if (!m.inner || m.ratio > 0.85) continue;
+    c.fillStyle = colour(m);
+    c.globalAlpha = 0.95;
+    for (const r of m.rects) c.fillRect(r[0], r[1], r[2] - r[0], r[3] - r[1]);
+  }
+  c.restore();
 }

@@ -324,3 +324,10 @@ body.cockpit-view .warns { top: 14vh; }
 .mm-link:hover { color: var(--accent); border-bottom-color: var(--accent); }
 @media (max-height: 560px) { .mm-tag, .mm-foot { display: none; } .mm-btn small { display: none; } }
 body.reduce-motion .mm-blink { animation: none; }
+
+/* ---------------- hit camera ---------------- */
+.hitcam { position: absolute; right: max(24px, 4vw); top: 26vh; width: min(300px, 25vw); height: min(190px, 24vh); pointer-events: none; opacity: 0; transition: opacity 0.18s; border: 1px solid rgba(180, 205, 220, 0.28); background: linear-gradient(180deg, rgba(5, 9, 13, 0.5), rgba(5, 9, 13, 0) 28%, rgba(5, 9, 13, 0) 70%, rgba(5, 9, 13, 0.6)); }
+.hitcam.on { opacity: 1; }
+.hitcam.kill { border-color: rgba(255, 80, 50, 0.8); }
+.hitcam-title { position: absolute; left: 8px; top: 6px; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em; color: rgba(232, 242, 247, 0.85); }
+.hitcam-sub { position: absolute; left: 8px; right: 8px; bottom: 6px; font-size: 12px; font-weight: 600; color: #ffd48a; text-align: right; }

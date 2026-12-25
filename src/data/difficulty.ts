@@ -30,6 +30,16 @@ export interface DifficultyDef {
   autoCountermeasures: boolean;
   /** Default terrain assist for this difficulty. */
   terrainAssist: TerrainAssist;
+  /** Multiplier on the drag of a hard turn: how much a turn costs. */
+  energy: number;
+  /** Multiplier on how quickly the airframe answers the stick (1 = crisp). */
+  response: number;
+  /** Multiplier on the stiffening of the controls near top speed. */
+  stiffness: number;
+  /** Multiplier on pilot G fatigue (0 = never greys out). */
+  strain: number;
+  /** Holding the jet past the stall makes it depart into a spin. */
+  spin: boolean;
   /** Touchdown tolerances. */
   landing: { sink: number; roll: number; speed: number; pitchMin: number; pitchMax: number };
 }
@@ -38,7 +48,7 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyDef> = {
   arcade: {
     id: 'arcade',
     label: 'Arcade',
-    description: 'Forgiving. Strong stall protection, auto-level, auto pull-up, generous landings.',
+    description: 'Forgiving. Strong stall protection, auto-level, auto pull-up, cheap turns, generous landings.',
     autoLevel: 1,
     aoaLimiter: 0.95,
     maxBank: 84 * Math.PI / 180,
@@ -52,12 +62,13 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyDef> = {
     lockSpeed: 2.2,
     autoCountermeasures: true,
     terrainAssist: 'auto',
+    energy: 0.32, response: 1, stiffness: 0.5, strain: 0, spin: false,
     landing: { sink: 14, roll: 45 * Math.PI / 180, speed: 200, pitchMin: -12 * Math.PI / 180, pitchMax: 28 * Math.PI / 180 },
   },
   standard: {
     id: 'standard',
     label: 'Standard',
-    description: 'Balanced. Softer assists, warnings only, normal landing limits.',
+    description: 'Balanced. Turns cost speed, sustained G tires the pilot, warnings instead of automatic recovery.',
     autoLevel: 0.5,
     aoaLimiter: 0.65,
     maxBank: 86 * Math.PI / 180,
@@ -71,12 +82,13 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyDef> = {
     lockSpeed: 1.4,
     autoCountermeasures: false,
     terrainAssist: 'warn',
+    energy: 1, response: 0.88, stiffness: 1, strain: 0.7, spin: false,
     landing: { sink: 10, roll: 32 * Math.PI / 180, speed: 170, pitchMin: -9 * Math.PI / 180, pitchMax: 24 * Math.PI / 180 },
   },
   realistic: {
     id: 'realistic',
     label: 'Realistic-lite',
-    description: 'Less hand-holding. Weak limiter, no auto-level, tighter landings.',
+    description: 'No hand-holding. Heavy controls at speed, G-strain, stalls that depart into spins, tight landings.',
     autoLevel: 0.08,
     aoaLimiter: 0.28,
     maxBank: 120 * Math.PI / 180,
@@ -90,6 +102,7 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyDef> = {
     lockSpeed: 1,
     autoCountermeasures: false,
     terrainAssist: 'warn',
+    energy: 1.4, response: 0.75, stiffness: 1.25, strain: 1.3, spin: true,
     landing: { sink: 6, roll: 18 * Math.PI / 180, speed: 140, pitchMin: -4 * Math.PI / 180, pitchMax: 18 * Math.PI / 180 },
   },
 };

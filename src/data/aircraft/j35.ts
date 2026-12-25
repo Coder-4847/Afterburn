@@ -55,6 +55,6 @@ export const J35: AircraftDef = {
       { k: 'box', p: [0, 0.52, 7.0], s: [0.34, 0.03, 0.8], mat: 'dark' },
     ],
     gear: { mainX: 1.5, mainZ: 0.56, noseZ: 0.18, mainR: 0.34, noseR: 0.2 },
-    colors: { body: 0x7e858f, accent: 0xffd23a, dark: 0x2c3036 },
+    colors: { body: 0x737d89, accent: 0xffd23a, dark: 0x262b31, camo: 0x55606c, belly: 0x8b96a1, pattern: 0, scale: 5 },
   },
 };

@@ -1,6 +1,7 @@
 import type { SpeedUnit } from '../core/Settings';
 import { DEG, RAD, clamp } from '../core/math';
 import type { HudData } from './Hud';
+import { drawModules } from './CombatHud';
 import { palette as P } from './palette';
 
 const MONO = 'ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace';
@@ -30,165 +31,59 @@ const SPEED_UNIT: Record<SpeedUnit, { k: number; label: string; step: number; la
 export class CockpitLayer {
   readonly canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
-  private w = 0;
-  private h = 0;
-  private dpr = 1;
   private time = 0;
-  private shown = false;
-  /** Layout unit: panel sizes follow the shorter of the height and the (16:10 limited) width. */
-  private u = 600;
+  private acc = 1;
 
-  constructor(parent: HTMLElement) {
+  constructor() {
     this.canvas = document.createElement('canvas');
-    this.canvas.className = 'cockpit-canvas';
-    this.canvas.style.display = 'none';
-    parent.appendChild(this.canvas);
+    this.canvas.width = 1536;
+    this.canvas.height = 512;
     this.ctx = this.canvas.getContext('2d')!;
-    this.resize();
   }
 
-  resize(): void {
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.w = window.innerWidth;
-    this.h = window.innerHeight;
-    this.canvas.width = Math.round(this.w * this.dpr);
-    this.canvas.height = Math.round(this.h * this.dpr);
-    this.canvas.style.width = this.w + 'px';
-    this.canvas.style.height = this.h + 'px';
-    this.u = Math.min(this.h, this.w / 1.55) * 1.12;
-  }
-
-  setVisible(v: boolean): void {
-    if (v === this.shown) return;
-    this.shown = v;
-    this.canvas.style.display = v ? '' : 'none';
-  }
-
+  /** Redraw the three displays: radar, attitude with speed and height, systems. */
   update(d: HudData, unit: SpeedUnit, dt: number, reduceMotion: boolean): void {
     this.time += dt;
+    this.acc += dt;
+    if (this.acc < 0.045) return;
+    this.acc = 0;
     const c = this.ctx;
-    const { w, h, u } = this;
-    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    c.clearRect(0, 0, w, h);
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.fillStyle = '#04070a';
+    c.fillRect(0, 0, 1536, 512);
     c.lineCap = 'round';
     c.lineJoin = 'round';
     c.shadowBlur = 0;
-
-    this.drawCanopy(c);
-    this.drawPanel(c);
-
-    const cx = w / 2;
-    const gy = h - u * 0.145;
-    // main cluster: attitude in the middle, speed and altitude either side, vertical speed and compass outboard
-    this.adi(c, cx, gy, u * 0.108, d);
-    this.asi(c, cx - u * 0.255, gy + u * 0.014, u * 0.083, d, unit);
-    this.altimeter(c, cx + u * 0.255, gy + u * 0.014, u * 0.083, d);
-    this.vsi(c, cx - u * 0.43, gy + u * 0.03, u * 0.058, d);
-    this.compass(c, cx + u * 0.43, gy + u * 0.03, u * 0.058, d);
-    this.lamps(c, cx, h - u * 0.298, d);
-    this.radar(c, cx - u * 0.68, h - u * 0.155, u * 0.205, d);
-    this.systems(c, cx + u * 0.68, h - u * 0.155, u * 0.205, d, reduceMotion);
+    this.radar(c, 256, 268, 470, d);
+    this.systems(c, 1280, 268, 470, d, reduceMotion);
+    this.primary(c, d, unit);
   }
 
-  // ---- frame ---------------------------------------------------------------------------------------
-
-  private drawCanopy(c: CanvasRenderingContext2D): void {
-    const { w, h } = this;
-    c.save();
-    // top bow
-    let g = c.createLinearGradient(0, 0, 0, h * 0.12);
-    g.addColorStop(0, 'rgba(7,9,12,0.98)');
-    g.addColorStop(0.55, 'rgba(10,12,16,0.9)');
-    g.addColorStop(1, 'rgba(10,12,16,0)');
-    c.fillStyle = g;
-    c.fillRect(0, 0, w, h * 0.12);
-    // side rails: dark wedges leaning in toward the top, with a highlight along the inner edge
-    for (const side of [-1, 1]) {
-      const x0 = side < 0 ? 0 : w;
+  /** The middle display: attitude ball between a speed box and a height box, heading above, warning lamps below. */
+  private primary(c: CanvasRenderingContext2D, d: HudData, unit: SpeedUnit): void {
+    const x = 768;
+    this.adi(c, x, 236, 150, d);
+    const u = SPEED_UNIT[unit];
+    const boxed = (label: string, v: string, bx: number, by: number, w: number, warn = false): void => {
+      c.fillStyle = 'rgba(8,14,18,0.95)';
+      c.strokeStyle = warn ? RED : 'rgba(109,255,168,0.55)';
+      c.lineWidth = 3;
       c.beginPath();
-      c.moveTo(x0, 0);
-      c.lineTo(x0 - side * w * 0.115, 0);
-      c.lineTo(x0 - side * w * 0.05, h * 0.5);
-      c.lineTo(x0 - side * w * 0.035, h * 0.78);
-      c.lineTo(x0, h * 0.8);
-      c.closePath();
-      g = c.createLinearGradient(x0, 0, x0 - side * w * 0.12, 0);
-      g.addColorStop(0, 'rgba(8,10,13,0.97)');
-      g.addColorStop(0.7, 'rgba(14,17,21,0.9)');
-      g.addColorStop(1, 'rgba(14,17,21,0.0)');
-      c.fillStyle = g;
+      c.roundRect(bx - w / 2, by - 30, w, 60, 8);
       c.fill();
-      c.strokeStyle = 'rgba(120,135,150,0.35)';
-      c.lineWidth = 1.5;
-      c.beginPath();
-      c.moveTo(x0 - side * w * 0.113, 0);
-      c.lineTo(x0 - side * w * 0.049, h * 0.5);
-      c.lineTo(x0 - side * w * 0.034, h * 0.78);
       c.stroke();
-    }
-    // windscreen bow across the upper part of the view
-    c.strokeStyle = 'rgba(8,10,13,0.9)';
-    c.lineWidth = Math.max(3, h * 0.008);
-    c.beginPath();
-    c.moveTo(w * 0.115, 0);
-    c.quadraticCurveTo(w * 0.5, h * 0.045, w * 0.885, 0);
-    c.stroke();
-    c.restore();
-  }
-
-  private drawPanel(c: CanvasRenderingContext2D): void {
-    const { w, h, u } = this;
-    // coaming and instrument panel: a raised centre section, sloping away to the sides
-    const top = h - u * 0.32;
-    c.save();
-    c.beginPath();
-    c.moveTo(0, h - u * 0.2);
-    c.lineTo(w * 0.17, h - u * 0.235);
-    c.lineTo(w * 0.5 - u * 0.62, top + u * 0.012);
-    c.lineTo(w * 0.5 - u * 0.5, top);
-    c.lineTo(w * 0.5 + u * 0.5, top);
-    c.lineTo(w * 0.5 + u * 0.62, top + u * 0.012);
-    c.lineTo(w * 0.83, h - u * 0.235);
-    c.lineTo(w, h - u * 0.2);
-    c.lineTo(w, h);
-    c.lineTo(0, h);
-    c.closePath();
-    const g = c.createLinearGradient(0, top, 0, h);
-    g.addColorStop(0, '#20262d');
-    g.addColorStop(0.08, '#14181d');
-    g.addColorStop(1, '#090b0e');
-    c.fillStyle = g;
-    c.fill();
-    c.strokeStyle = 'rgba(150,165,180,0.5)';
-    c.lineWidth = 1.5;
-    c.stroke();
-    // a soft glare strip along the top edge
-    const gl = c.createLinearGradient(0, top - u * 0.035, 0, top + u * 0.02);
-    gl.addColorStop(0, 'rgba(10,12,15,0)');
-    gl.addColorStop(1, 'rgba(10,12,15,0.9)');
-    c.fillStyle = gl;
-    c.fillRect(w * 0.5 - u * 0.5, top - u * 0.035, u, u * 0.04);
-    // panel seams and screws
-    c.clip();
-    c.strokeStyle = 'rgba(0,0,0,0.6)';
-    c.lineWidth = 2;
-    for (const x of [w * 0.5 - u * 0.62, w * 0.5 + u * 0.62, w * 0.5 - u * 0.345, w * 0.5 + u * 0.345]) {
-      c.beginPath();
-      c.moveTo(x, top);
-      c.lineTo(x, h);
-      c.stroke();
-    }
-    c.fillStyle = 'rgba(170,180,190,0.25)';
-    for (let i = 0; i < 14; i++) {
-      const x = w * 0.5 - u * 0.62 + i * (u * 1.24 / 13);
-      c.beginPath();
-      c.arc(x, top + u * 0.02, 1.8, 0, TAU);
-      c.fill();
-      c.beginPath();
-      c.arc(x, h - u * 0.012, 1.8, 0, TAU);
-      c.fill();
-    }
-    c.restore();
+      c.fillStyle = warn ? RED : '#eafff2';
+      c.font = `700 38px ${MONO}`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(v, bx, by + 2);
+      this.caption(c, label, bx, by - 48, 20);
+    };
+    boxed(u.label, String(Math.round(d.speed * u.k)), x - 188, 100, 124, d.speed < d.stallSpeed * 1.1 && d.agl > 5);
+    boxed('M ALT', String(Math.round(d.altMsl)), x + 184, 100, 136);
+    boxed('G', d.g.toFixed(1), x - 194, 400, 110, d.g > 8.5);
+    boxed('VS', (d.vs >= 0 ? '+' : '') + String(Math.round(d.vs)), x + 192, 400, 118);
+    this.lamps(c, x, 474, d);
   }
 
   // ---- gauge furniture -------------------------------------------------------------------------------
@@ -476,7 +371,7 @@ export class CockpitLayer {
   // ---- warning lamps -----------------------------------------------------------------------------------
 
   private lamps(c: CanvasRenderingContext2D, cx: number, y: number, d: HudData): void {
-    const u = this.u;
+    const u = 470;
     const co = d.combat;
     const blink = Math.floor(this.time * 4) % 2 === 0;
     const gearAir = !d.grounded && d.gearPos < 0.5 && d.agl < 160 && d.speed < 130;
@@ -716,12 +611,7 @@ export class CockpitLayer {
       }
       const hw = Math.max(Math.abs(minX), Math.abs(maxX));
       const k = Math.min((cs * 0.9) / (hw * 2), (cs * 1.1) / (maxZ - minZ));
-      for (let i = co.modules.length - 1; i >= 0; i--) {
-        const m = co.modules[i];
-        c.fillStyle = m.gone ? RED : m.ratio > 0.6 ? GREEN : m.ratio > 0.3 ? AMBER : RED;
-        c.globalAlpha = m.gone ? 0.35 : 0.8;
-        for (const r of m.rects) c.fillRect(mx0 + cs * 0.45 + r[0] * k, my0 + (r[1] - minZ) * k, Math.max(1.5, (r[2] - r[0]) * k), Math.max(1.5, (r[3] - r[1]) * k));
-      }
+      drawModules(c, co.modules, mx0 + cs * 0.45, my0 - minZ * k, k);
       c.globalAlpha = 1;
     }
     // the signature move

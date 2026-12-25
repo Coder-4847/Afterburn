@@ -42,8 +42,8 @@ export const FLIGHT = {
   stallBand: 0.3, // stall level ramps from 0 at stall speed to 1 at stall speed * (1 - band)
 
   // --- drag ----------------------------------------------------------------------------
-  /** Induced drag at max lift, as a multiple of parasitic drag. Bleeds energy in hard turns. */
-  inducedDrag: 5,
+  /** Deceleration (m/s^2) of a 9 g turn at 260 m/s for an average jet: full burner holds about 7 g, more than that costs speed. */
+  inducedDrag: 21,
   /** Gear (and the landing flaps that go with it) down: a landing configuration that can actually be flown slow. */
   gearDrag: 2.2,
   airbrakeDrag: 4.2,
@@ -95,7 +95,7 @@ export const CAMERA = {
     lookPitchMax: 1.1,
     lookSens: 0.0032,
   },
-  cockpit: { near: 0.35 },
+  cockpit: { near: 0.12 },
   near: 1.5,
   far: 42000,
   shakeDecay: 3.2,

@@ -20,7 +20,7 @@ export const TYPHOON: AircraftDef = {
   flight: {
     stallSpeed: 51, maxSpeed: 650, twMil: 0.7, twAb: 1.18,
     pitchRate: 0.76, rollRate: 3.5, yawRate: 0.38, gLimit: 9, aoaStall: 28,
-    gearHeight: 1.95, bellyHeight: 1, energyBleed: 0.8, thrustVectoring: 0,
+    gearHeight: 1.95, bellyHeight: 1, energyBleed: 0.8, thrustVectoring: 0, stiffness: 0.2,
   },
   ratings: { speed: 5, agility: 4, firepower: 4, durability: 3, stealth: 2 },
   hp: 110, rcs: 0.9,
@@ -49,6 +49,6 @@ export const TYPHOON: AircraftDef = {
       { k: 'box', p: [0, 0.74, 7.6], s: [0.4, 0.03, 0.9], mat: 'dark' },
     ],
     gear: { mainX: 1.4, mainZ: 0.56, noseZ: 0.18, mainR: 0.34, noseR: 0.2 },
-    colors: { body: 0x8c939c, accent: 0x3aa0ff, dark: 0x30363d },
+    colors: { body: 0x99a3ac, accent: 0x3aa0ff, dark: 0x2b3036, camo: 0x7e8993, belly: 0xa8b1b9, pattern: 3 },
   },
 };

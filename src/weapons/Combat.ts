@@ -5,6 +5,7 @@ import {
 import { weaponMesh } from '../aircraft/ProceduralJet';
 import type { JetMaterials } from '../aircraft/Materials';
 import type { DamageEvent } from '../damage/DamageModel';
+import { subtree, type PartId } from '../damage/parts';
 import { DEG, clamp } from '../core/math';
 import { Emitter } from '../core/Emitter';
 import { BULLET_LIFE, GRAVITY, STORES, type BombDef, type MissileDef, type PodDef } from '../data/weapons';
@@ -106,6 +107,9 @@ interface Debris {
   age: number;
   life: number;
   trailAcc: number;
+  /** Seconds it keeps burning, and how quickly the air slows it. */
+  burn: number;
+  drag: number;
 }
 
 const MAX_BULLETS = 2200;
@@ -439,6 +443,7 @@ export class Combat implements FighterHooks {
     m.vel.y -= 2; // ejector drop
     this.missiles.push(m);
     this.root.add(m.mesh);
+    if (f.loadout.arm.stations[si].internal) f.aircraft.bayTimer = 1.6;
     w.consume(si);
     f.hideStore(si);
     w.cooldown = 0.7;
@@ -496,6 +501,7 @@ export class Combat implements FighterHooks {
     mesh.add(weaponMesh(def, this.mats));
     this.root.add(mesh);
     this.bombs.push({ pos: _v1.clone(), prev: _v1.clone(), vel: fl.vel.clone(), def, owner: f, target: tgt, mesh, alive: true, age: 0 });
+    if (f.loadout.arm.stations[si].internal) f.aircraft.bayTimer = 1.6;
     w.consume(si);
     f.hideStore(si);
     w.cooldown = 0.5;
@@ -677,6 +683,7 @@ export class Combat implements FighterHooks {
       st.damage += dmg;
     }
     t.hit(h, dmg, owner, 'Cannon', Math.random() < 0.04);
+    if (t.kind === 'air' && Math.random() < 0.6) this.shrapnel(h.point, t.vel, 2);
     this.fire.emit(h.point.x, h.point.y, h.point.z, (Math.random() - 0.5) * 12, (Math.random() - 0.3) * 12, (Math.random() - 0.5) * 12, 0.16, 0.5, 0.1, 3, 2, 0.8, 0.9, 1.5);
     this.audio.hit(h.point);
     if (!(t instanceof Object && 'segmentHit' in t && (t as Fighter).damage)) {
@@ -1027,12 +1034,11 @@ export class Combat implements FighterHooks {
   damageEvents(f: Fighter, ev: DamageEvent[], attacker: Attacker | null, weapon: string): void {
     for (const e of ev) {
       if (e.type === 'rip') {
-        const ok = f.ripPart(e.part);
-        this.spawnDebris(f, e.part, ok);
+        this.spawnDebris(f, e.parts);
+        if (e.part.startsWith('wing')) f.damage.fireAt.copy(f.damage.get(e.part).center);
         this.audio.rip(f.pos);
-        this.detonate(_v1.copy(f.pos), 4, 0, null, 'rip', 3);
       } else if (e.type === 'destroyed') {
-        this.fighterDestroyed(f, attacker, weapon, e.reason);
+        this.fighterDestroyed(f, attacker, weapon, e);
       }
     }
     this.events.emit({ type: 'damage-events', victim: f, events: ev });
@@ -1082,21 +1088,46 @@ export class Combat implements FighterHooks {
     this.explodeFighter(f, silent);
   }
 
-  private fighterDestroyed(f: Fighter, attacker: Attacker | null, weapon: string, reason: string): void {
+  private fighterDestroyed(f: Fighter, attacker: Attacker | null, weapon: string, e: Extract<DamageEvent, { type: 'destroyed' }>): void {
     if (f.state !== 'alive') return;
+    const reason = e.reason;
     this.bookKill(f, attacker, weapon, reason);
     const fl = f.aircraft.flight;
     f.aircraft.controls.afterburner = false;
-    if (fl.agl < 70 || reason === 'Burned up' && Math.random() < 0.4) {
+    if (fl.agl < 70 || e.explode) {
       this.explodeFighter(f);
       return;
+    }
+    // the airframe comes apart at whichever section failed; the rest keeps falling
+    if (e.breakup) {
+      const lost: PartId = e.breakup === 'mid' ? 'aft' : e.breakup;
+      const ids = subtree(lost).filter((id) => f.damage.has(id) && !f.damage.get(id).gone);
+      this.spawnDebris(f, ids, 1.2);
+      for (const id of ids) f.damage.get(id).gone = true;
+      const c = f.damage.get(lost).center;
+      f.damage.fireAt.set(c.x * 0.4, c.y, c.z * 0.55);
+      this.detonate(_v1.copy(fl.pos), 1, 0, null, 'breakup', 9);
+      this.audio.rip(f.pos);
     }
     // a burning wreck falls out of the sky and explodes on the ground
     f.state = 'wreck';
     fl.wreck = true;
-    fl.wreckSpin.set((Math.random() - 0.5) * 2.4, (Math.random() - 0.5) * 1.2, (Math.random() - 0.5) * 3.2);
+    // it tumbles toward whatever is missing: rolling into a lost wing, pitching over without a tail
+    const gone = (id: PartId): number => (f.damage.has(id) && f.damage.get(id).gone ? 1 : 0);
+    const r = () => Math.random() - 0.5;
+    const side = gone('wingLi') - gone('wingRi') + 0.4 * (gone('wingLo') - gone('wingRo'));
+    fl.wreckSpin.set(-2.2 * gone('aft') + 1.4 * gone('nose') + r() * 0.8, r() * 1 + side * 0.7, side ? side * (4 + Math.random() * 2) : r() * 2.4);
     f.damage.fire = 1;
     f.respawn = 7;
+  }
+
+  /** Fire and smoke at a model-space point of a fighter, carried along with it. */
+  private burnAt(f: Fighter, local: Vector3, k: number): void {
+    const fl = f.aircraft.flight;
+    _v1.copy(local).applyQuaternion(fl.quat).add(fl.pos);
+    const r = Math.random;
+    this.fire.emit(_v1.x, _v1.y, _v1.z, fl.vel.x * 0.9 + (r() - 0.5) * 5, fl.vel.y * 0.9 + (r() - 0.5) * 5, fl.vel.z * 0.9 + (r() - 0.5) * 5, 0.3 + r() * 0.25, 1.6 + k * 1.4, 0.5, 3, 1.3 + r() * 0.6, 0.32, 0.85, 0.6);
+    this.smoke.emit(_v1.x, _v1.y, _v1.z, fl.vel.x * 0.75, fl.vel.y * 0.75, fl.vel.z * 0.75, 3.5 + r() * 2.5, 1.2 + k, 9 + 6 * k, 0.05, 0.05, 0.055, 0.5 + 0.15 * k, 0.4, -0.8);
   }
 
   private updateWreck(f: Fighter, dt: number): void {
@@ -1105,8 +1136,8 @@ export class Combat implements FighterHooks {
     fx.wreck += dt;
     while (fx.wreck > 0.03) {
       fx.wreck -= 0.03;
-      this.fire.emit(fl.pos.x, fl.pos.y, fl.pos.z, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, 0.35, 3, 0.8, 3, 1.6, 0.4, 0.8, 1);
-      this.smoke.emit(fl.pos.x, fl.pos.y, fl.pos.z, (Math.random() - 0.5) * 3, 2, (Math.random() - 0.5) * 3, 5, 3, 16, 0.06, 0.06, 0.07, 0.65, 0.2, -1.2);
+      // the torn face burns hardest
+      this.burnAt(f, f.damage.fireAt, 1);
     }
     if (fl.crashed) this.explodeFighter(f);
   }
@@ -1117,8 +1148,11 @@ export class Combat implements FighterHooks {
     // out of the fight first: otherwise its own explosion would "destroy" it a second time (a second kill, a second life lost)
     f.state = 'dead';
     if (!silent) this.detonate(fl.pos, 24, 90, f.lastHit?.who ?? null, 'wreck', 28);
-    for (const part of ['wingL', 'wingR', 'tail'] as const) {
-      if (!f.damage.get(part).gone && Math.random() < 0.75) this.spawnDebris(f, part, f.ripPart(part));
+    for (const part of ['wingLi', 'wingRi', 'aft', 'nose'] as const) {
+      if (f.damage.get(part).gone || Math.random() < 0.15) continue;
+      const ids = subtree(part).filter((id) => f.damage.has(id) && !f.damage.get(id).gone);
+      this.spawnDebris(f, ids, 2.2);
+      for (const id of ids) f.damage.get(id).gone = true;
     }
     f.state = 'dead';
     f.respawn = f.respawn > 0 ? f.respawn : 8;
@@ -1149,20 +1183,18 @@ export class Combat implements FighterHooks {
       fx.fire += dt * 38;
       while (fx.fire >= 1) {
         fx.fire -= 1;
-        const nz = m.nozzles[Math.floor(Math.random() * m.nozzles.length)];
-        _v1.copy(nz).add(_v2.set(0, 0.2, -2.2)).applyQuaternion(fl.quat).add(fl.pos);
-        this.fire.emit(_v1.x, _v1.y, _v1.z, fl.vel.x * 0.92, fl.vel.y * 0.92, fl.vel.z * 0.92, 0.4, 2.2, 0.5, 3, 1.4 + Math.random() * 0.5, 0.35, 0.85, 0.5);
+        this.burnAt(f, d.fireAt, d.fire * 0.6);
       }
     }
     if (d.leaking) {
       fx.leak += dt * 26;
       while (fx.leak >= 1) {
         fx.leak -= 1;
-        _v1.copy(d.get('fuel').center).applyQuaternion(fl.quat).add(fl.pos);
+        _v1.copy(d.get(d.ratio('fuelF') < d.ratio('fuelA') ? 'fuelF' : 'fuelA').center).applyQuaternion(fl.quat).add(fl.pos);
         this.smoke.emit(_v1.x, _v1.y, _v1.z, fl.vel.x * 0.95, fl.vel.y * 0.95 - 1, fl.vel.z * 0.95, 1.8, 0.5, 3.2, 0.93, 0.95, 1, 0.38, 0.5);
       }
     }
-    for (const part of ['wingL', 'wingR'] as const) {
+    for (const part of ['wingLi', 'wingRi', 'wingLo', 'wingRo', 'aft'] as const) {
       const r = d.ratio(part);
       if (r < 0.6 && r > 0 && Math.random() < dt * (0.6 - r) * 30) {
         _v1.copy(d.get(part).center).applyQuaternion(fl.quat).add(fl.pos);
@@ -1171,54 +1203,80 @@ export class Combat implements FighterHooks {
     }
   }
 
-  private spawnDebris(f: Fighter, part: 'wingL' | 'wingR' | 'tail', hadPart: boolean): void {
+  /** A torn-off piece (one part and whatever hangs on it) tumbles away, burning if it was big enough to hold fuel. */
+  private spawnDebris(f: Fighter, ids: PartId[], push = 1): void {
     const fl = f.aircraft.flight;
-    const mod = f.damage.get(part);
+    const parts = f.aircraft.model.parts;
+    const centre = f.damage.get(ids[0]).center;
     const g = new Group();
-    const parts = (f.aircraft.model as { parts?: Record<string, Group> }).parts;
-    if (hadPart && parts?.[part]) {
-      const clone = parts[part].clone(true);
-      clone.visible = true;
-      clone.position.sub(mod.center);
-      g.add(clone);
-    } else {
+    for (const id of ids) {
+      if (parts) {
+        if (!f.ripPart(id)) continue;
+        const clone = parts[id].clone(true);
+        clone.visible = true;
+        clone.position.sub(centre);
+        g.add(clone);
+      }
+    }
+    if (!g.children.length) {
       const m = new Mesh(this.flat, this.mats.dark);
       m.scale.set(3, 0.25, 2);
       g.add(m);
     }
-    _v1.copy(mod.center).applyQuaternion(fl.quat).add(fl.pos);
+    const heavy = ids[0] === 'aft' || ids[0] === 'nose' || ids[0] === 'mid';
+    const wing = ids[0].startsWith('wing');
+    _v1.copy(centre).applyQuaternion(fl.quat).add(fl.pos);
     g.position.copy(_v1);
     g.quaternion.copy(fl.quat);
     this.root.add(g);
+    // it leaves outward from the airframe, up and back, and starts to spin the way the airflow catches it
+    _v2.copy(centre).normalize().multiplyScalar((heavy ? 7 : 13) * push).add(_v3.set(0, heavy ? 2 : 8, 6)).applyQuaternion(fl.quat);
+    const sp = heavy ? 2.2 : wing ? 4.5 : 9;
     this.debris.push({
-      mesh: g,
-      vel: fl.vel.clone().multiplyScalar(0.85).add(_v2.set((Math.random() - 0.5) * 22, 4 + Math.random() * 10, (Math.random() - 0.5) * 22)),
-      spin: new Vector3((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6),
-      age: 0, life: 12, trailAcc: 0,
+      mesh: g, vel: fl.vel.clone().multiplyScalar(0.96).add(_v2),
+      spin: new Vector3((Math.random() - 0.5) * sp, (Math.random() - 0.5) * sp, (centre.x < 0 ? 1 : -1) * sp * (0.4 + Math.random() * 0.6)),
+      age: 0, life: 16, trailAcc: 0, burn: heavy ? 9 : wing ? 3 + Math.random() * 4 : 0, drag: heavy ? 0.16 : wing ? 0.55 : 1.1,
     });
-    // a puff of fire where it came off
-    for (let i = 0; i < 8; i++) this.fire.emit(_v1.x, _v1.y, _v1.z, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18, 0.4, 3, 1, 3, 1.7, 0.5, 0.8, 1.5);
+    const n = heavy ? 22 : wing ? 14 : 6;
+    for (let i = 0; i < n; i++) this.fire.emit(_v1.x, _v1.y, _v1.z, fl.vel.x * 0.8 + (Math.random() - 0.5) * 22, fl.vel.y * 0.8 + (Math.random() - 0.5) * 22, fl.vel.z * 0.8 + (Math.random() - 0.5) * 22, 0.25 + Math.random() * 0.4, heavy ? 3 : 1.6, 0.6, 3, 1.7, 0.5, 0.8, 1.5);
+    this.shrapnel(_v1, fl.vel, heavy ? 26 : 12);
+  }
+
+  /** Small bright and dark bits of skin thrown out by a hit or a break. */
+  private shrapnel(p: Vector3, v: Vector3, n: number): void {
+    for (let i = 0; i < n; i++) {
+      const r = Math.random;
+      const hot = r() < 0.4;
+      const vx = v.x * 0.85 + (r() - 0.5) * 44;
+      const vy = v.y * 0.85 + (r() - 0.4) * 40;
+      const vz = v.z * 0.85 + (r() - 0.5) * 44;
+      if (hot) this.fire.emit(p.x, p.y, p.z, vx, vy, vz, 0.5 + r() * 0.8, 0.35, 0.12, 3, 2, 0.8, 0.9, 0.7, 9.8);
+      else this.smoke.emit(p.x, p.y, p.z, vx, vy, vz, 1.2 + r() * 1.6, 0.22 + r() * 0.3, 0.2, 0.12, 0.12, 0.13, 0.95, 0.9, 9.8);
+    }
   }
 
   private updateDebris(dt: number): void {
     for (const d of this.debris) {
       d.age += dt;
       d.vel.y -= GRAVITY * dt;
-      d.vel.multiplyScalar(1 - dt * 0.05);
+      d.vel.multiplyScalar(1 - dt * d.drag);
       d.mesh.position.addScaledVector(d.vel, dt);
       const w = d.spin.length();
       _q.setFromAxisAngle(_v2.copy(d.spin).multiplyScalar(1 / (w || 1)), w * dt);
       d.mesh.quaternion.multiply(_q);
       d.trailAcc += dt;
-      if (d.trailAcc > 0.05) {
+      if (d.trailAcc > 0.05 && d.age < d.burn) {
         d.trailAcc = 0;
         const p = d.mesh.position;
         this.smoke.emit(p.x, p.y, p.z, 0, 0, 0, 2.5, 1.2, 6, 0.08, 0.08, 0.09, 0.5, 0.3);
-        if (d.age < 6) this.fire.emit(p.x, p.y, p.z, 0, 0, 0, 0.25, 1.6, 0.4, 3, 1.4, 0.4, 0.7);
+        this.fire.emit(p.x, p.y, p.z, 0, 0, 0, 0.25, 1.6, 0.4, 3, 1.4, 0.4, 0.7);
       }
       const g = this.env.surfaceAt(d.mesh.position.x, d.mesh.position.z, _surf).height;
       if (d.mesh.position.y < g + 0.5 || d.age > d.life) {
-        if (d.mesh.position.y < g + 0.5) this.detonate(_v1.copy(d.mesh.position), 6, 0, null, 'debris', 5);
+        if (d.mesh.position.y < g + 0.5) {
+          if (d.burn > d.age) this.detonate(_v1.copy(d.mesh.position), 6, 0, null, 'debris', d.drag < 0.2 ? 9 : 4);
+          else this.smoke.emit(d.mesh.position.x, g + 1, d.mesh.position.z, 0, 3, 0, 2.5, 1.5, 7, 0.5, 0.46, 0.4, 0.5, 0.6);
+        }
         this.root.remove(d.mesh);
         d.age = 999;
       }

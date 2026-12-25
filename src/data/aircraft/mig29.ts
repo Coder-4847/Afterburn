@@ -20,7 +20,7 @@ export const MIG29: AircraftDef = {
   flight: {
     stallSpeed: 55, maxSpeed: 640, twMil: 0.65, twAb: 1.15,
     pitchRate: 0.78, rollRate: 3.3, yawRate: 0.4, gLimit: 9, aoaStall: 30,
-    gearHeight: 2.15, bellyHeight: 1.05, energyBleed: 1.05, thrustVectoring: 0,
+    gearHeight: 2.15, bellyHeight: 1.05, energyBleed: 1.05, thrustVectoring: 0, stiffness: 0.42,
   },
   ratings: { speed: 4, agility: 4, firepower: 3, durability: 3, stealth: 1 },
   hp: 115, rcs: 5.0,
@@ -58,6 +58,6 @@ export const MIG29: AircraftDef = {
       { k: 'blister', p: [0, 0.86, 10.6], s: [0.16, 0.12, 1.2] },
     ],
     gear: { mainX: 1.4, mainZ: 0.55, noseZ: 0.17, mainR: 0.36, noseR: 0.22 },
-    colors: { body: 0x8c96a2, accent: 0xff4a4a, dark: 0x30363d, camo: 0x62707f },
+    colors: { body: 0x87937f, accent: 0xff4a4a, dark: 0x2a2f2c, camo: 0x55694f, third: 0x6b6148, belly: 0xa0b2bf, pattern: 0, scale: 2.8 },
   },
 };

@@ -20,7 +20,7 @@ export const F22: AircraftDef = {
   flight: {
     stallSpeed: 50, maxSpeed: 650, twMil: 0.88, twAb: 1.3,
     pitchRate: 0.72, rollRate: 3.5, yawRate: 0.4, gLimit: 9.5, aoaStall: 28,
-    gearHeight: 2.2, bellyHeight: 1, energyBleed: 0.8, thrustVectoring: 0.7,
+    gearHeight: 2.2, bellyHeight: 1, energyBleed: 0.8, thrustVectoring: 0.7, stiffness: 0.12,
   },
   ratings: { speed: 5, agility: 5, firepower: 3, durability: 3, stealth: 5 },
   hp: 110, rcs: 0.02,
@@ -62,6 +62,6 @@ export const F22: AircraftDef = {
       { k: 'vent', p: [1.7, 0.2, 12.6], s: [0.3, 0.8, 5], r: [0, 0, Math.PI / 2], mirror: true, mat: 'dark' },
     ],
     gear: { mainX: 1.7, mainZ: 0.56, noseZ: 0.18, mainR: 0.36, noseR: 0.22 },
-    colors: { body: 0x626972, accent: 0x3aa0ff, dark: 0x2a2f36 },
+    colors: { body: 0x6b7480, accent: 0x3aa0ff, dark: 0x262b32, camo: 0x4a535f, belly: 0x838d98, pattern: 0, scale: 4.2 },
   },
 };

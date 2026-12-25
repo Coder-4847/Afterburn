@@ -15,6 +15,8 @@ export interface HudData {
   power: number;
   ab: number;
   g: number;
+  /** 0..1 pilot G fatigue: the view greys out toward 1. */
+  strain?: number;
   /** Structural / commanded G limit, for the over-G cue. */
   gMax: number;
   aoaDeg: number;
@@ -119,7 +121,8 @@ export class Hud {
   private glare: HTMLElement;
   private veil: HTMLElement;
   private canopy: HTMLElement;
-  private cockpit: CockpitLayer;
+  /** Draws the cockpit displays; the 3D cockpit shows its canvas. */
+  readonly cockpit: CockpitLayer;
   private cockpitOn = false;
   private combat: CombatHudLayer;
   readonly minimap: Minimap;
@@ -141,7 +144,7 @@ export class Hud {
     streak.style.cssText = 'width:120vmin;height:1.6vmin;background:linear-gradient(90deg, rgba(255,235,200,0), rgba(255,240,215,0.45), rgba(255,235,200,0))';
     this.veil = el('div', 'hud-veil', this.root);
     this.canopy = el('div', 'hud-canopy', this.root);
-    this.cockpit = new CockpitLayer(this.root);
+    this.cockpit = new CockpitLayer();
     this.canvas = el('canvas', 'hud-canvas', this.root);
     this.ctx = this.canvas.getContext('2d')!;
 
@@ -167,7 +170,6 @@ export class Hud {
     this.canvas.style.width = this.w + 'px';
     this.canvas.style.height = this.h + 'px';
     this.minimap?.resize();
-    this.cockpit?.resize();
   }
 
   private set(e: HTMLElement, text: string): void {
@@ -196,7 +198,6 @@ export class Hud {
     // the cockpit view gets a full instrument panel; the HUD tapes move up out of its way
     this.cockpitOn = d.cameraMode === 'cockpit';
     this.canopy.style.display = 'none';
-    this.cockpit.setVisible(this.cockpitOn);
     document.body.classList.toggle('cockpit-view', this.cockpitOn);
     if (this.cockpitOn) this.cockpit.update(d, o.unit, dt, !!o.reduceMotion);
     this.veil.style.opacity = d.veil > 0.01 ? String(Math.min(0.96, d.veil)) : '0';
@@ -223,7 +224,7 @@ export class Hud {
     // G-load vignette (mild "grey-out" at high G, red tint under negative G)
     const gv = smoothstep(5.5, 10, d.g) * 0.7 * (o.gVignette ?? 1);
     const neg = smoothstep(-1.2, -3.5, d.g) * 0.5;
-    this.vignette.style.opacity = o.reduceMotion ? '0' : String(Math.max(gv, neg));
+    this.vignette.style.opacity = o.reduceMotion ? '0' : String(Math.max(gv, neg, Math.min(1, (d.strain ?? 0) * 1.3)));
     this.vignette.classList.toggle('neg', neg > gv);
 
     // ---- canvas ----

@@ -1,7 +1,4 @@
-import {
-  AdditiveBlending, BufferAttribute, CanvasTexture, Color, ConeGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, SphereGeometry, Sprite,
-  SpriteMaterial,
-} from 'three';
+import { AdditiveBlending, CanvasTexture, Color, CylinderGeometry, Group, Mesh, ShaderMaterial, Sprite, SpriteMaterial } from 'three';
 
 let glowTex: CanvasTexture | null = null;
 function glowTexture(): CanvasTexture {
@@ -20,101 +17,107 @@ function glowTexture(): CanvasTexture {
   return glowTex;
 }
 
-function flameGeometry(radius: number, core: [number, number, number], edge: [number, number, number]): ConeGeometry {
-  const g = new ConeGeometry(radius, 1, 18, 1, true);
-  g.translate(0, 0.5, 0);
-  g.rotateX(Math.PI / 2); // base at origin, tip toward +Z
-  const p = g.attributes.position;
-  const col = new Float32Array(p.count * 4);
-  for (let i = 0; i < p.count; i++) {
-    const t = Math.min(1, Math.max(0, p.getZ(i)));
-    col[i * 4] = core[0] + (edge[0] - core[0]) * t;
-    col[i * 4 + 1] = core[1] + (edge[1] - core[1]) * t;
-    col[i * 4 + 2] = core[2] + (edge[2] - core[2]) * t;
-    col[i * 4 + 3] = Math.pow(1 - t, 1.3);
-  }
-  g.setAttribute('color', new BufferAttribute(col, 4));
-  return g;
+let tube: CylinderGeometry | null = null;
+/** Unit tube along +Z, base at the origin; the shader shapes it. */
+function tubeGeometry(): CylinderGeometry {
+  if (tube) return tube;
+  tube = new CylinderGeometry(1, 1, 1, 24, 24, true);
+  tube.translate(0, 0.5, 0);
+  tube.rotateX(Math.PI / 2);
+  return tube;
 }
 
-function flameMaterial(): MeshBasicMaterial {
-  return new MeshBasicMaterial({ vertexColors: true, transparent: true, blending: AdditiveBlending, depthWrite: false, side: DoubleSide, toneMapped: false, fog: false });
+const VERT = /* glsl */ `
+uniform float uT, uAb, uShell;
+varying float vZ; varying float vFace; varying float vA;
+void main() {
+  float z = position.z;
+  vZ = z; vA = atan(position.y, position.x);
+  // the jet necks in behind the nozzle, bulges at each shock cell and tapers to nothing
+  float cell = .06 * uAb * cos(z * 26. - 1.) * exp(-z * 2.6);
+  float w = mix(1., .22, pow(z, .8)) + cell + .05 * z * sin(z * 19. - uT * 34.);
+  w *= mix(.62, 1., uShell);
+  vec3 p = vec3(position.xy * w, z);
+  vec4 mv = modelViewMatrix * vec4(p, 1.);
+  vec3 n = normalize(normalMatrix * vec3(position.xy, .2));
+  vFace = abs(dot(n, normalize(-mv.xyz)));
+  gl_Position = projectionMatrix * mv;
+}`;
+
+const FRAG = /* glsl */ `
+uniform float uT, uAb, uShell, uPow;
+varying float vZ; varying float vFace; varying float vA;
+void main() {
+  // seen edge-on the gas is thin, through the middle it is thick: that alone makes a surface read as a volume
+  float body = pow(vFace, mix(1.4, 2.2, uShell));
+  float fade = pow(1. - vZ, 1.7) * smoothstep(0., .02, vZ);
+  float flick = .88 + .12 * sin(vZ * 40. - uT * 90. + vA * 2.) ;
+  float cells = pow(.5 + .5 * cos(vZ * 26. - 1.), 5.) * exp(-vZ * 3.2);
+  vec3 core = mix(vec3(.55, .75, 1.6), vec3(1.9, 1.5, 1.35), uAb);
+  vec3 edge = mix(vec3(.12, .18, .5), vec3(1.7, .52, .16), uAb);
+  vec3 tail = vec3(.95, .2, .06) * uAb + vec3(.05, .08, .22) * (1. - uAb);
+  vec3 c = mix(mix(core, edge, uShell), tail, smoothstep(.05, .75, vZ));
+  float a = body * fade * flick * mix(.16 * uPow, .85, uAb);
+  c += vec3(2.6, 2.1, 1.9) * cells * (1. - uShell) * uAb;
+  gl_FragColor = vec4(c * a * 1.25, a);
+}`;
+
+function plume(shell: number): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: { uT: { value: 0 }, uAb: { value: 0 }, uPow: { value: 0 }, uShell: { value: shell } },
+    vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, blending: AdditiveBlending, side: 2, toneMapped: false,
+  });
 }
 
 /**
- * Engine exhaust for one nozzle: a hot inner core, an orange afterburner plume, shock diamonds and a glow sprite.
- * Colours are HDR (above 1.0) so the bloom pass makes them glow. Origin is the nozzle exit, +Z is aft.
+ * Engine exhaust for one nozzle: a faint blue jet at military power, and with the afterburner lit an orange plume around a bright core
+ * with standing shock cells. Colours are HDR so the bloom pass makes them glow. Origin is the nozzle exit, +Z is aft.
  */
 export class Afterburner {
   readonly group = new Group();
-  private inner: Mesh;
-  private outer: Mesh;
-  private diamonds: Mesh[] = [];
+  private shells: Mesh[] = [];
   private glow: Sprite;
-  private seed = Math.random() * 100;
-  private t = 0;
-  private mats: (MeshBasicMaterial | SpriteMaterial)[] = [];
-  private geoms: (ConeGeometry | SphereGeometry)[] = [];
+  private t = Math.random() * 50;
 
   constructor(private radius: number) {
-    const gi = flameGeometry(radius * 0.8, [1.9, 2.1, 2.5], [0.4, 0.6, 1.5]);
-    const go = flameGeometry(radius * 1.05, [2.5, 1.35, 0.45], [1.4, 0.35, 0.06]);
-    const mi = flameMaterial();
-    const mo = flameMaterial();
-    this.inner = new Mesh(gi, mi);
-    this.outer = new Mesh(go, mo);
-    for (const m of [this.inner, this.outer]) {
+    for (const s of [0, 1]) {
+      const m = new Mesh(tubeGeometry(), plume(s));
       m.frustumCulled = false;
       m.visible = false;
+      m.renderOrder = 12 + s;
+      this.shells.push(m);
       this.group.add(m);
     }
-    const dm = new MeshBasicMaterial({ color: new Color(3.2, 2.6, 1.9), transparent: true, blending: AdditiveBlending, depthWrite: false, toneMapped: false, fog: false });
-    const dg = new SphereGeometry(1, 10, 8);
-    for (let i = 0; i < 4; i++) {
-      const d = new Mesh(dg, dm);
-      d.visible = false;
-      d.frustumCulled = false;
-      this.diamonds.push(d);
-      this.group.add(d);
-    }
-    const sm = new SpriteMaterial({ map: glowTexture(), color: new Color(1.7, 0.85, 0.38), blending: AdditiveBlending, depthWrite: false, toneMapped: false, fog: false, transparent: true });
+    const sm = new SpriteMaterial({ map: glowTexture(), color: new Color(1.7, 0.8, 0.36), blending: AdditiveBlending, depthWrite: false, toneMapped: false, fog: false, transparent: true });
     this.glow = new Sprite(sm);
     this.glow.visible = false;
     this.group.add(this.glow);
-    this.mats.push(mi, mo, dm, sm);
-    this.geoms.push(dg);
   }
 
   /** power 0..1 (military throttle), ab 0..1 (afterburner). */
   update(dt: number, power: number, ab: number): void {
     this.t += dt;
-    const flick = 1 + Math.sin((this.t + this.seed) * 63) * 0.05 + Math.sin((this.t + this.seed) * 37.7) * 0.05;
+    const flick = 1 + Math.sin(this.t * 63) * 0.03 + Math.sin(this.t * 37.7) * 0.03;
     const r = this.radius;
-    const showInner = power > 0.55 || ab > 0.02;
-    const innerLen = (0.3 + 2.0 * Math.max(0, power - 0.4) * 1.6 + 3.4 * ab) * flick;
-    this.inner.visible = showInner;
-    this.inner.scale.set(1, 1, innerLen);
-    const outerLen = ab > 0.02 ? (1.4 + 7.5 * ab) * flick : 0;
-    this.outer.visible = outerLen > 0;
-    this.outer.scale.set(1 + ab * 0.12, 1 + ab * 0.12, Math.max(0.01, outerLen));
-    for (let i = 0; i < this.diamonds.length; i++) {
-      const d = this.diamonds[i];
-      d.visible = ab > 0.35;
-      const pos = (0.7 + i * 1.15) * (0.6 + 0.4 * ab);
-      d.position.z = pos;
-      const s = r * 0.32 * (1 - i * 0.18) * (0.8 + 0.4 * Math.sin((this.t + i) * 40));
-      d.scale.set(s, s, s * 1.5);
+    const on = power > 0.45 || ab > 0.02;
+    const len = (1.6 * Math.max(0, power - 0.3) + r * 15 * ab) * flick;
+    for (const m of this.shells) {
+      m.visible = on;
+      m.scale.set(r * 0.88, r * 0.88, Math.max(0.05, len));
+      const u = (m.material as ShaderMaterial).uniforms;
+      u.uT.value = this.t;
+      u.uAb.value = ab;
+      u.uPow.value = power;
     }
-    const glowS = r * (power > 0.55 ? 1.8 + ab * 3.0 : 0);
-    this.glow.visible = glowS > 0;
-    this.glow.scale.set(glowS * flick, glowS * flick, 1);
-    (this.glow.material as SpriteMaterial).opacity = 0.3 + 0.55 * ab + 0.15 * power;
+    this.glow.visible = ab > 0.02;
+    const g = r * 4.2 * ab * flick;
+    this.glow.scale.set(g, g, 1);
+    this.glow.position.z = 0.4;
+    (this.glow.material as SpriteMaterial).opacity = 0.4 * ab;
   }
 
   dispose(): void {
-    this.inner.geometry.dispose();
-    this.outer.geometry.dispose();
-    for (const g of this.geoms) g.dispose();
-    for (const m of this.mats) m.dispose();
+    for (const m of this.shells) (m.material as ShaderMaterial).dispose();
+    this.glow.material.dispose();
   }
 }

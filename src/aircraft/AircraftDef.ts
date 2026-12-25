@@ -29,6 +29,8 @@ export interface FlightParams {
   energyBleed: number;
   /** 0..1: thrust vectoring. Keeps control authority at low speed and extends usable AoA. */
   thrustVectoring: number;
+  /** 0..0.5: how much roll and pitch response is lost near top speed (default 0.28; fly-by-wire jets less, older ones more). */
+  stiffness?: number;
 }
 
 export interface WingSpec {
@@ -211,7 +213,19 @@ export interface ModelSpec {
   features?: ModelFeatures;
   /** Landing gear placement: main wheel offset (m), main leg z and nose leg z (fractions). */
   gear?: { mainX?: number; mainZ?: number; noseZ?: number; mainR?: number; noseR?: number };
-  colors: { body: number; accent: number; dark: number; camo?: number };
+  colors: {
+    body: number;
+    accent: number;
+    dark: number;
+    /** Second and third camouflage colours and the underside. */
+    camo?: number;
+    third?: number;
+    belly?: number;
+    /** 0 soft clouds, 1 splinter, 2 digital, 3 plain with a darker spine. */
+    pattern?: number;
+    /** Pattern size (m). */
+    scale?: number;
+  };
 }
 
 export interface GunSpec {

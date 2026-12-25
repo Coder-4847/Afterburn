@@ -1,4 +1,4 @@
-import { Group } from 'three';
+import { Group, Vector3 } from 'three';
 import type { DifficultyDef } from '../data/difficulty';
 import { FlightModel, makeFlightInput, type FlightInput } from '../flight/FlightModel';
 import type { AircraftDef } from './AircraftDef';
@@ -16,6 +16,10 @@ export class Aircraft {
   model: ModelHandle;
   readonly controls: FlightInput = makeFlightInput();
   private disposed = false;
+  /** Seconds the weapon bay doors stay open (set when an internal weapon is released). */
+  bayTimer = 0;
+  /** Where the camera is, for the level of detail (set once per frame). */
+  static readonly eye = new Vector3();
 
   constructor(readonly def: AircraftDef, difficulty: DifficultyDef, readonly teamColor: number) {
     this.flight = new FlightModel(def, difficulty);
@@ -41,9 +45,10 @@ export class Aircraft {
     o.position.lerpVectors(f.prevPos, f.pos, alpha);
     o.quaternion.slerpQuaternions(f.prevQuat, f.quat, alpha);
     const c = this.controls;
+    this.model.setLod?.(o.position.distanceTo(Aircraft.eye));
     this.model.update(dt, {
       gearPos: f.gearPos, power: f.power, ab: f.abLevel,
-      pitch: c.pitch, roll: c.roll, yaw: c.yaw, airbrake: c.airbrake ? 1 : 0,
+      pitch: c.pitch, roll: c.roll, yaw: c.yaw, airbrake: c.airbrake ? 1 : 0, bay: this.bayTimer > 0 ? 1 : 0,
     });
   }
 

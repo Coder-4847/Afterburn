@@ -1,6 +1,7 @@
 import { Matrix4, Vector3 } from 'three';
 import type { Aircraft } from '../aircraft/Aircraft';
-import { DamageModel, type DamageEvent } from '../damage/DamageModel';
+import { DamageModel, type Box, type DamageEvent, type Module, type ModuleKind } from '../damage/DamageModel';
+import { PART_IDS, type PartId } from '../damage/parts';
 import { clamp } from '../core/math';
 import { STORES } from '../data/weapons';
 import { Loadout } from './Loadout';
@@ -31,7 +32,40 @@ export interface Stats {
 const _a = new Vector3();
 const _b = new Vector3();
 const _c = new Vector3();
-const _m = new Matrix4();
+const _d = new Vector3();
+
+/** For each kind of module a shell crosses: the share of its energy it does as damage there, and the share it carries on with. */
+const PENETRATION: Record<ModuleKind, [number, number]> = {
+  structure: [0.55, 0.82], wing: [0.85, 0.6], surface: [0.8, 0.65], cockpit: [0.9, 0.45], controls: [0.6, 0.85],
+  avionics: [0.8, 0.6], engine: [0.9, 0.3], fuel: [0.75, 0.65], gear: [0.6, 0.6],
+};
+
+const SHELL = 3.7;
+
+const rndIn = (a: number, b: number): number => a + Math.random() * (b - a);
+
+/** Where the ray o + d*t (0..tMax) enters a box, or -1. */
+function slab(o: Vector3, d: Vector3, bx: Box, tMax: number): number {
+  let t0 = 0;
+  let t1 = tMax;
+  for (let ax = 0; ax < 3; ax++) {
+    const oo = ax === 0 ? o.x : ax === 1 ? o.y : o.z;
+    const dd = ax === 0 ? d.x : ax === 1 ? d.y : d.z;
+    const lo = ax === 0 ? bx.min.x : ax === 1 ? bx.min.y : bx.min.z;
+    const hi = ax === 0 ? bx.max.x : ax === 1 ? bx.max.y : bx.max.z;
+    if (Math.abs(dd) < 1e-9) {
+      if (oo < lo || oo > hi) return -1;
+      continue;
+    }
+    let ta = (lo - oo) / dd;
+    let tb = (hi - oo) / dd;
+    if (ta > tb) [ta, tb] = [tb, ta];
+    if (ta > t0) t0 = ta;
+    if (tb < t1) t1 = tb;
+    if (t0 > t1) return -1;
+  }
+  return t0;
+}
 
 /**
  * One combatant: the aircraft (flight + visuals) plus module damage, weapons, loadout, stats and team.
@@ -69,8 +103,6 @@ export class Fighter implements Target, Attacker {
   crashLanded = false;
   /** Seconds since the last time this fighter was hit (HUD flash, AI reactions). */
   sinceHit = 99;
-  /** For debris and effects: the part groups that are currently gone. */
-  private hidden = new Set<string>();
 
   private invFrame = -1;
   private inv = new Matrix4();
@@ -122,43 +154,26 @@ export class Fighter implements Target, Attacker {
   tick = 0;
   readonly fxAcc = { smoke: 0, fire: 0, leak: 0, wreck: 0 };
 
+  /** The last shot that connected, in model space: where it went in, which way, and what it went through (hit camera). */
+  readonly impact = { entry: new Vector3(), dir: new Vector3(0, 0, 1), length: 0, modules: [] as string[], blast: false };
+  private readonly segDir = new Vector3();
+
   segmentHit(a: Vector3, b: Vector3, out: SegHit): boolean {
     if (segmentSphere(a, b, this.pos, this.radius) < 0) return false;
     this.ensureFrame(this.tick);
     const la = _a.copy(a).applyMatrix4(this.inv);
     const lb = _b.copy(b).applyMatrix4(this.inv);
+    this.segDir.copy(lb).sub(la);
     let bestT = Infinity;
     let bestP = 99;
     let bestId = '';
-    const dx = lb.x - la.x;
-    const dy = lb.y - la.y;
-    const dz = lb.z - la.z;
     for (const m of this.damage.modules) {
       if (m.gone) continue;
       for (const bx of m.boxes) {
-        // slab test
-        let t0 = 0;
-        let t1 = 1;
-        let ok = true;
-        for (let ax = 0; ax < 3 && ok; ax++) {
-          const o = ax === 0 ? la.x : ax === 1 ? la.y : la.z;
-          const d = ax === 0 ? dx : ax === 1 ? dy : dz;
-          const lo = ax === 0 ? bx.min.x : ax === 1 ? bx.min.y : bx.min.z;
-          const hi = ax === 0 ? bx.max.x : ax === 1 ? bx.max.y : bx.max.z;
-          if (Math.abs(d) < 1e-9) {
-            if (o < lo || o > hi) ok = false;
-          } else {
-            let ta = (lo - o) / d;
-            let tb = (hi - o) / d;
-            if (ta > tb) [ta, tb] = [tb, ta];
-            t0 = Math.max(t0, ta);
-            t1 = Math.min(t1, tb);
-            if (t0 > t1) ok = false;
-          }
-        }
-        if (!ok) continue;
-        if (t0 < bestT - 1e-3 || (Math.abs(t0 - bestT) <= 1e-3 && m.priority < bestP)) {
-          bestT = t0;
+        const t = slab(la, this.segDir, bx, 1);
+        if (t < 0) continue;
+        if (t < bestT - 1e-3 || (Math.abs(t - bestT) <= 1e-3 && m.priority < bestP)) {
+          bestT = t;
           bestP = m.priority;
           bestId = m.id;
         }
@@ -171,37 +186,125 @@ export class Fighter implements Target, Attacker {
     return true;
   }
 
+  /**
+   * A shell goes in at `h.point` and keeps going: everything along its path takes a share, losing energy to each thing it breaks.
+   * That is what makes the angle of a shot matter: from behind it meets the engine first, from above the pilot or the tanks.
+   */
   hit(h: SegHit, damage: number, attacker: Attacker | null, weapon: string, incendiary: boolean): void {
     if (this.state !== 'alive' || this.invulnerable) return;
-    const m = this.damage.get(h.moduleId);
-    const before = this.damage.health();
-    const scaled = damage * this.damageScale * ((attacker as { damageOut?: number } | null)?.damageOut ?? 1);
-    const ev = this.damage.damage(m, scaled, incendiary);
-    const dealt = Math.max(0, scaled);
-    this.noteAttack(attacker, weapon, dealt);
-    this.hooks?.hitEvent(attacker, this, dealt, weapon, h.point);
-    if (ev.length) this.hooks?.damageEvents(this, ev, attacker, weapon);
-    void before;
-  }
-
-  blast(point: Vector3, radius: number, warhead: number, attacker: Attacker | null, weapon: string): void {
-    if (this.state !== 'alive' || this.invulnerable) return;
-    const f = this.aircraft.flight;
-    const all: DamageEvent[] = [];
-    let total = 0;
+    this.ensureFrame(this.tick);
+    const scaled = Math.max(0, damage * this.damageScale * ((attacker as { damageOut?: number } | null)?.damageOut ?? 1));
+    const entry = _a.copy(h.point).applyMatrix4(this.inv);
+    const dir = _b.copy(this.segDir);
+    if (dir.lengthSq() < 1e-6) dir.copy(entry).negate();
+    dir.normalize();
+    entry.addScaledVector(dir, -0.05);
+    const reach = this.aircraft.def.model.length;
+    const path: { m: Module; t: number }[] = [];
     for (const m of this.damage.modules) {
       if (m.gone) continue;
-      _a.copy(m.center).applyQuaternion(f.quat).add(f.pos);
-      const d = _a.distanceTo(point) - 1.2;
-      if (d >= radius) continue;
-      const k = Math.pow(1 - clamp(d / radius, 0, 1), 1.4);
-      let amt = warhead * k * m.blastWeight * (0.85 + Math.random() * 0.3) * this.damageScale * ((attacker as { damageOut?: number } | null)?.damageOut ?? 1);
-      // one explosion hurts the airframe badly but cannot, on its own, tear a healthy fuselage apart: parts fail first
-      if (m.kind === 'fuselage') amt = Math.min(amt, m.max * 0.6);
+      let t = Infinity;
+      for (const bx of m.boxes) {
+        const q = slab(entry, dir, bx, reach);
+        if (q >= 0 && q < t) t = q;
+      }
+      if (t < Infinity) path.push({ m, t });
+    }
+    path.sort((p, q) => p.t - q.t || p.m.priority - q.m.priority);
+    const im = this.impact;
+    im.entry.copy(entry);
+    im.dir.copy(dir);
+    im.blast = false;
+    im.modules.length = 0;
+    const ev: DamageEvent[] = [];
+    // tuned so an accurate one-second burst cripples a fighter and two destroy it
+    let energy = scaled * SHELL;
+    let last = 0;
+    for (const { m, t } of path) {
+      if (energy < scaled * SHELL * 0.12 || im.modules.length >= 6) break;
+      const [share, keep] = PENETRATION[m.kind];
+      ev.push(...this.damage.damage(m, energy * share, incendiary));
+      energy *= keep;
+      im.modules.push(m.id);
+      last = t;
+      if (this.damage.dead) break;
+    }
+    if (path.length === 0) ev.push(...this.damage.damage(this.damage.get(h.moduleId), scaled * SHELL, incendiary));
+    im.length = last + 0.4;
+    // holes: where it went in, and now and then where it came out
+    const model = this.aircraft.model;
+    const r = 0.13 + Math.sqrt(damage) * 0.05;
+    model.mark?.(entry, r * (0.8 + Math.random() * 0.5), false);
+    if (energy > scaled * SHELL * 0.35 && Math.random() < 0.5) model.mark?.(_c.copy(entry).addScaledVector(dir, last + 0.8), r * 1.3, false);
+    this.noteAttack(attacker, weapon, scaled);
+    this.hooks?.hitEvent(attacker, this, scaled, weapon, h.point);
+    if (ev.length) this.hooks?.damageEvents(this, ev, attacker, weapon);
+  }
+
+  /** A warhead: a pressure wave that fades with distance, and a cone of fragments that each go through whatever is in the way. */
+  blast(point: Vector3, radius: number, warhead: number, attacker: Attacker | null, weapon: string): void {
+    if (this.state !== 'alive' || this.invulnerable) return;
+    this.ensureFrame(this.tick);
+    const local = _d.copy(point).applyMatrix4(this.inv);
+    const k0 = this.damageScale * ((attacker as { damageOut?: number } | null)?.damageOut ?? 1);
+    const all: DamageEvent[] = [];
+    const model = this.aircraft.model;
+    let total = 0;
+    const near: { m: Module; w: number; p: Vector3 }[] = [];
+    let sum = 0;
+    for (const m of this.damage.modules) {
+      if (m.gone) continue;
+      // distance to the nearest of the module's boxes, not its centre: a burst at the wing tip belongs to the wing tip
+      let best = Infinity;
+      const p = new Vector3();
+      for (const bx of m.boxes) {
+        _c.copy(local).clamp(bx.min, bx.max);
+        const d = _c.distanceTo(local);
+        if (d < best) {
+          best = d;
+          p.copy(_c);
+        }
+      }
+      if (best >= radius) continue;
+      const k = Math.pow(1 - best / radius, 2);
+      const w = k * k * m.blastWeight;
+      near.push({ m, w, p });
+      sum += w;
+      let amt = warhead * 0.42 * k * m.blastWeight * (0.85 + Math.random() * 0.3) * k0;
+      // the pressure alone cannot break a healthy fuselage; the fragments may finish it
+      if (m.kind === 'structure') amt = Math.min(amt, m.max * 0.45);
       if (amt <= 0.2) continue;
       total += amt;
       all.push(...this.damage.damage(m, amt));
       if (this.damage.dead) break;
+    }
+    const im = this.impact;
+    if (near.length) {
+      near.sort((a, b) => b.w - a.w);
+      im.entry.copy(local);
+      im.dir.copy(near[0].p).sub(local).normalize();
+      im.length = local.distanceTo(near[0].p) + 1;
+      im.blast = true;
+      im.modules = near.slice(0, 6).map((n) => n.m.id);
+      model.mark?.(near[0].p, clamp(warhead / 42, 0.7, 2.6), true);
+      const frags = this.damage.dead ? 0 : Math.round(10 + warhead * 0.06);
+      const each = ((warhead * 0.62) / frags) * k0 * clamp(sum * 1.6, 0, 1);
+      for (let i = 0; i < frags && !this.damage.dead; i++) {
+        let r = Math.random() * sum;
+        let n = near[0];
+        for (const c of near) {
+          r -= c.w;
+          if (r <= 0) {
+            n = c;
+            break;
+          }
+        }
+        const bx = n.m.boxes[Math.floor(Math.random() * n.m.boxes.length)];
+        _c.set(rndIn(bx.min.x, bx.max.x), rndIn(bx.min.y, bx.max.y), rndIn(bx.min.z, bx.max.z)).lerp(n.p, 0.45);
+        model.mark?.(_c, 0.14 + Math.random() * 0.22, false);
+        total += each;
+        all.push(...this.damage.damage(n.m, each * (0.5 + Math.random()), Math.random() < 0.05));
+      }
     }
     if (total > 0) {
       this.noteAttack(attacker, weapon, total);
@@ -243,7 +346,9 @@ export class Fighter implements Target, Attacker {
     const ac = this.aircraft;
     const f = ac.flight;
     if (this.state !== 'alive') return;
+    ac.bayTimer = Math.max(0, ac.bayTimer - dt);
     const ev = this.damage.update(dt, f.speed, ac.controls.throttle);
+    if (!this.damage.dead && !f.grounded) ev.push(...this.damage.overstress(f.gLoad, ac.def.flight.gLimit, dt));
     if (ev.length) this.hooks?.damageEvents(this, ev, null, 'fire');
     // fuel: AB burns it fast, a leak faster still
     const burn = 0.00062 * (0.25 + f.power * 0.75) + 0.0016 * f.abLevel;
@@ -274,12 +379,16 @@ export class Fighter implements Target, Attacker {
   }
 
   /** Hide a ripped-off part on the model. Returns false if the model has no separable parts. */
-  ripPart(part: 'wingL' | 'wingR' | 'tail'): boolean {
-    const parts = (this.aircraft.model as { parts?: Record<string, { visible: boolean }> }).parts;
-    if (!parts) return false;
-    parts[part].visible = false;
-    this.hidden.add(part);
+  ripPart(part: PartId): boolean {
+    const model = this.aircraft.model;
+    if (!model.parts?.[part].visible) return false;
+    model.setPart?.(part, false);
     return true;
+  }
+
+  /** Parts still on the aircraft. */
+  attached(): PartId[] {
+    return PART_IDS.filter((id) => this.damage.has(id) && !this.damage.get(id).gone);
   }
 
   /** Is there structural damage (as opposed to just empty weapons and tanks)? */
@@ -307,9 +416,9 @@ export class Fighter implements Target, Attacker {
       if (belly || severity > 1.9) ev.push(...this.damage.damage(gear, gear.max * 2));
       else ev.push(...this.damage.damage(gear, gear.max * Math.min(0.6, 0.12 + over * 0.45)));
     }
-    ev.push(...hit('fuselage', 0.55));
+    ev.push(...hit('mid', 0.55), ...hit('nose', 0.3));
     for (const e of this.damage.byKind('engine')) ev.push(...hit(e.id, belly ? 0.55 : 0.3));
-    ev.push(...hit('wingL', 0.3), ...hit('wingR', 0.3), ...hit('fuel', 0.35));
+    ev.push(...hit('wingLi', 0.3), ...hit('wingRi', 0.3), ...hit('fuelA', 0.35));
     this.crashLanded = true;
     this.sinceHit = 0;
     if (ev.length) this.hooks?.damageEvents(this, ev, null, 'Crash landing');
@@ -336,7 +445,6 @@ export class Fighter implements Target, Attacker {
     this.invulnerable = false;
     this.damage.repair();
     this.weapons.rearm();
-    this.hidden.clear();
     (this.aircraft.model as { restoreParts?: () => void }).restoreParts?.();
     (this.aircraft.model as { showAllStores?: () => void }).showAllStores?.();
   }

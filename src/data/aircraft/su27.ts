@@ -20,7 +20,7 @@ export const SU27: AircraftDef = {
   flight: {
     stallSpeed: 57, maxSpeed: 650, twMil: 0.62, twAb: 1.08,
     pitchRate: 0.72, rollRate: 3.1, yawRate: 0.4, gLimit: 9, aoaStall: 30,
-    gearHeight: 2.6, bellyHeight: 1.3, energyBleed: 1.15, thrustVectoring: 0,
+    gearHeight: 2.6, bellyHeight: 1.3, energyBleed: 1.15, thrustVectoring: 0, stiffness: 0.4,
   },
   ratings: { speed: 4, agility: 4, firepower: 4, durability: 5, stealth: 1 },
   hp: 135, rcs: 10.0,
@@ -60,6 +60,6 @@ export const SU27: AircraftDef = {
       { k: 'blister', p: [0, 0.74, 16.2], s: [0.16, 0.14, 1.5] },
     ],
     gear: { mainX: 1.75, mainZ: 0.55, noseZ: 0.18, mainR: 0.38, noseR: 0.23 },
-    colors: { body: 0x8b9aab, accent: 0xff4a4a, dark: 0x30363d, camo: 0x5a6a7c },
+    colors: { body: 0x86aac4, accent: 0xff4a4a, dark: 0x2a3038, camo: 0x4a7496, third: 0x7d95a4, belly: 0xa5c4d6, pattern: 0, scale: 3.6 },
   },
 };

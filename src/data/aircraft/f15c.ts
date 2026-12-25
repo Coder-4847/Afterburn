@@ -20,7 +20,7 @@ export const F15C: AircraftDef = {
   flight: {
     stallSpeed: 60, maxSpeed: 700, twMil: 0.72, twAb: 1.22,
     pitchRate: 0.6, rollRate: 3.2, yawRate: 0.36, gLimit: 9, aoaStall: 24,
-    gearHeight: 2.5, bellyHeight: 1.25, energyBleed: 0.9, thrustVectoring: 0,
+    gearHeight: 2.5, bellyHeight: 1.25, energyBleed: 0.9, thrustVectoring: 0, stiffness: 0.38,
   },
   ratings: { speed: 5, agility: 3, firepower: 4, durability: 4, stealth: 1 },
   hp: 140, rcs: 5.0,
@@ -58,6 +58,6 @@ export const F15C: AircraftDef = {
       { k: 'blister', p: [0, 0.78, 10.4], s: [0.3, 0.12, 0.8] },
     ],
     gear: { mainX: 1.55, mainZ: 0.56, noseZ: 0.17, mainR: 0.38, noseR: 0.22 },
-    colors: { body: 0x838b95, accent: 0x3aa0ff, dark: 0x30353c },
+    colors: { body: 0x8b97a6, accent: 0x3aa0ff, dark: 0x2c3036, camo: 0x5d6a7c, belly: 0x97a3b1, pattern: 0, scale: 3.4 },
   },
 };

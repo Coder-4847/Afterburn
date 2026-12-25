@@ -1,6 +1,7 @@
 import { CanvasTexture, Color, DoubleSide, MeshBasicMaterial, MeshStandardMaterial, NoColorSpace, RepeatWrapping, SRGBColorSpace } from 'three';
 import { mulberry32 } from '../core/math';
 import type { ModelSpec } from './AircraftDef';
+import { Marks, patchSkin, skinUniforms, type PaintScheme } from './SkinDamage';
 
 /** One texture tile covers this many metres of skin (UVs in the jet builder are metres / TILE). */
 export const SKIN_TILE = 6;
@@ -12,57 +13,32 @@ interface SkinTextures {
 
 const cache = new Map<string, SkinTextures>();
 
-const css = (hex: number): string => '#' + hex.toString(16).padStart(6, '0');
-
-function rgba(hex: number, a: number, shade = 1): string {
-  const c = new Color(hex);
-  const f = (v: number) => Math.round(Math.min(1, Math.max(0, v ** (1 / 2.2) * shade)) * 255);
-  return `rgba(${f(c.r)},${f(c.g)},${f(c.b)},${a})`;
-}
-
 /**
- * Painted skin: base colour with optional camouflage blotches and an airframe panel layout: brick-pattern skin panels with
+ * Painted skin: a neutral airframe panel layout (the paint itself is mixed in the shader, see SkinDamage): brick-pattern skin panels with
  * individual tone shifts, grooves, rivet rows, access hatches, vent slots and flow streaks. A matching bump map makes the
- * grooves catch the light. Cached per colour scheme. Both axes are in metres (one tile is SKIN_TILE metres).
+ * grooves catch the light. Shared by every jet. Both axes are in metres (one tile is SKIN_TILE metres).
  */
-function skinTextures(colors: ModelSpec['colors'], seed: number): SkinTextures {
-  const key = `${colors.body}-${colors.camo ?? 0}-${seed}`;
+function skinTextures(seed: number): SkinTextures {
+  const key = String(seed);
   const hit = cache.get(key);
   if (hit) return hit;
 
-  const S = 1024;
+  const S = 1024; // logical size: the canvas is twice that
   const px = S / SKIN_TILE; // pixels per metre
-  const rnd = mulberry32(seed * 7919 + colors.body);
+  const rnd = mulberry32(seed * 7919);
   const c = document.createElement('canvas');
-  c.width = c.height = S;
+  c.width = c.height = S * 2;
   const g = c.getContext('2d')!;
+  g.scale(2, 2);
   const b = document.createElement('canvas');
-  b.width = b.height = S / 2;
+  b.width = b.height = S;
   const h = b.getContext('2d')!;
+  h.scale(2, 2);
 
-  g.fillStyle = css(colors.body);
+  g.fillStyle = '#f3f3f3';
   g.fillRect(0, 0, S, S);
   h.fillStyle = '#808080';
   h.fillRect(0, 0, S / 2, S / 2);
-
-  // camouflage: soft overlapping blotches in a second colour (wrapped so the tile repeats cleanly)
-  if (colors.camo !== undefined) {
-    for (let i = 0; i < 40; i++) {
-      const x = rnd() * S;
-      const y = rnd() * S;
-      const r = 40 + rnd() * 110;
-      for (const ox of [-S, 0, S]) {
-        for (const oy of [-S, 0, S]) {
-          const grad = g.createRadialGradient(x + ox, y + oy, r * 0.25, x + ox, y + oy, r);
-          grad.addColorStop(0, rgba(colors.camo, 0.9));
-          grad.addColorStop(0.75, rgba(colors.camo, 0.7));
-          grad.addColorStop(1, rgba(colors.camo, 0));
-          g.fillStyle = grad;
-          g.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
-        }
-      }
-    }
-  }
 
   // skin panels in a brick pattern: rows of irregular height, each row's joints offset from the last
   const rows: { y0: number; y1: number; xs: number[] }[] = [];
@@ -186,8 +162,6 @@ function skinTextures(colors: ModelSpec['colors'], seed: number): SkinTextures {
 
 export interface JetMaterials {
   body: MeshStandardMaterial;
-  /** Same skin, double-sided, for thin slabs (wings, fins). */
-  flat: MeshStandardMaterial;
   dark: MeshStandardMaterial;
   accent: MeshStandardMaterial;
   glass: MeshStandardMaterial;
@@ -197,20 +171,70 @@ export interface JetMaterials {
   heat: MeshBasicMaterial;
   tyre: MeshStandardMaterial;
   strut: MeshStandardMaterial;
+  /** Structure behind the skin, seen once it is torn open. */
+  guts: MeshStandardMaterial;
   /** National markings (vertex coloured, drawn slightly proud of the skin). */
   decal: MeshStandardMaterial;
+  marks: Marks;
 }
 
-export function makeJetMaterials(colors: ModelSpec['colors'], teamColor: number, seed: number): JetMaterials {
-  const skin = skinTextures(colors, seed);
+/** Paint scheme from the aircraft data, or a sensible one from its colours. */
+function schemeOf(c: ModelSpec['colors'], seed: number): PaintScheme {
+  const shade = (hex: number, k: number): number => new Color(hex).multiplyScalar(k).getHex();
+  const second = c.camo ?? shade(c.body, 0.62);
+  return {
+    base: c.body, second, third: c.third ?? shade(second, 0.7), belly: c.belly ?? new Color(c.body).lerp(new Color(0xc2c9d0), 0.45).getHex(),
+    pattern: c.pattern ?? (c.camo !== undefined ? 0 : 3), scale: c.scale ?? 3, seed: seed % 97,
+  };
+}
+
+let flameHolder: CanvasTexture | null = null;
+/** Rings and spokes of the afterburner section, bright on dark. */
+function flameHolderTexture(): CanvasTexture {
+  if (flameHolder) return flameHolder;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(64, 64, 4, 64, 64, 64);
+  grad.addColorStop(0, '#5a5a5a');
+  grad.addColorStop(0.35, '#e8e8e8');
+  grad.addColorStop(0.75, '#8a8a8a');
+  grad.addColorStop(1, '#202020');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = 'rgba(12,12,12,0.8)';
+  g.lineWidth = 4;
+  for (const r of [16, 32, 47]) {
+    g.beginPath();
+    g.arc(64, 64, r, 0, Math.PI * 2);
+    g.stroke();
+  }
+  g.lineWidth = 3;
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    g.beginPath();
+    g.moveTo(64 + Math.cos(a) * 14, 64 + Math.sin(a) * 14);
+    g.lineTo(64 + Math.cos(a) * 60, 64 + Math.sin(a) * 60);
+    g.stroke();
+  }
+  flameHolder = new CanvasTexture(c);
+  flameHolder.colorSpace = SRGBColorSpace;
+  return flameHolder;
+}
+
+export function makeJetMaterials(spec: ModelSpec, teamColor: number, seed: number): JetMaterials {
+  const colors = spec.colors;
+  const skin = skinTextures(7);
+  const L = spec.length;
+  const u = skinUniforms(schemeOf(colors, seed), spec.nozzleZ !== undefined ? (spec.nozzleZ - 0.5) * L : L / 2 - 0.7, spec.wing.span / 2);
   const body = new MeshStandardMaterial({
-    color: 0xffffff, map: skin.map, bumpMap: skin.bump, bumpScale: 1.1, metalness: 0.22, roughness: 0.5, vertexColors: true,
+    color: 0xffffff, map: skin.map, bumpMap: skin.bump, bumpScale: 1.3, metalness: 0.22, roughness: 0.5, vertexColors: true, side: DoubleSide,
   });
-  const flat = body.clone();
-  flat.side = DoubleSide;
+  patchSkin(body, u);
   return {
     body,
-    flat,
+    marks: new Marks(u),
+    guts: new MeshStandardMaterial({ color: 0x2b2825, metalness: 0.5, roughness: 0.75 }),
     dark: new MeshStandardMaterial({ color: colors.dark, metalness: 0.3, roughness: 0.55, vertexColors: true }),
     accent: new MeshStandardMaterial({
       color: teamColor, metalness: 0.25, roughness: 0.45, emissive: teamColor, emissiveIntensity: 0.18, side: DoubleSide, vertexColors: true,
@@ -218,7 +242,7 @@ export function makeJetMaterials(colors: ModelSpec['colors'], teamColor: number,
     glass: new MeshStandardMaterial({ color: 0x5a7c98, metalness: 0.85, roughness: 0.06, envMapIntensity: 1.7, transparent: true, opacity: 0.42, depthWrite: false }),
     intake: new MeshStandardMaterial({ color: 0x050607, roughness: 1, metalness: 0 }),
     nozzle: new MeshStandardMaterial({ color: 0x4a4440, metalness: 0.85, roughness: 0.38, side: DoubleSide }),
-    heat: new MeshBasicMaterial({ color: new Color(1.6, 0.5, 0.12), toneMapped: false }),
+    heat: new MeshBasicMaterial({ map: flameHolderTexture(), color: new Color(1.6, 0.5, 0.12), toneMapped: false }),
     tyre: new MeshStandardMaterial({ color: 0x111214, roughness: 0.9 }),
     strut: new MeshStandardMaterial({ color: 0xbfc4c9, metalness: 0.8, roughness: 0.35, vertexColors: true }),
     decal: new MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.05, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),

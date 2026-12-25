@@ -36,6 +36,10 @@ import { HangarUI } from '../ui/Hangar';
 import { Menus } from '../ui/Menus';
 import { World } from '../world/World';
 import { clamp, DEG, smoothstep, yieldToMain } from './math';
+import { PART_LABEL, type PartId } from '../damage/parts';
+import { HitCam } from '../render/HitCam';
+import { Cockpit3D } from '../render/Cockpit3D';
+import { simpleParts } from '../aircraft/SimpleJet';
 import { Input } from './Input';
 import { SettingsStore, type QualityLevel, type Settings, type SortieMode } from './Settings';
 
@@ -137,7 +141,9 @@ export class Game {
   private hurtK = 0;
   private serviceTimer = 0;
   private rwrTimer = 0;
-  private hudModules: { ratio: number; gone: boolean; rects: number[][] }[] = [];
+  private hudModules: CombatHud['modules'] = [];
+  private hitCam!: HitCam;
+  private cockpit3d!: Cockpit3D;
   private hudGroups = [{ short: 'IR', count: 0 }, { short: 'RDR', count: 0 }, { short: 'RKT', count: 0 }, { short: 'BMB', count: 0 }];
   private hudTarget: NonNullable<CombatHud['target']> | null = null;
   private lead = new Vector3();
@@ -159,6 +165,8 @@ export class Game {
     this.input = new Input(this.canvas, this.settings);
     this.rig = new CameraRig(window.innerWidth / window.innerHeight);
     this.hud = new Hud(ui);
+    this.hitCam = new HitCam(this.hud.root);
+    this.cockpit3d = new Cockpit3D(this.hud.cockpit.canvas);
     this.hud.setVisible(false);
     this.fpsEl = document.createElement('div');
     this.fpsEl.className = 'fps';
@@ -551,11 +559,25 @@ export class Game {
   }
 
   private buildHudModules(): void {
-    this.hudModules = this.fighter.damage.modules.map((m) => ({
-      ratio: 1,
-      gone: false,
-      rects: m.boxes.map((b) => [b.min.x, b.min.z, b.max.x, b.max.z]),
-    }));
+    const shapes = simpleParts(this.player.def);
+    this.hudModules = this.fighter.damage.modules.map((m) => {
+      // structure is drawn as the real plan view of the part, internals as small blocks on top
+      const g = shapes.get(m.id as PartId);
+      let path: Path2D | null = null;
+      if (g) {
+        path = new Path2D();
+        const p = g.attributes.position;
+        const n = g.attributes.normal;
+        for (let i = 0; i < p.count; i += 3) {
+          if (n.getY(i) <= 0.02) continue;
+          path.moveTo(p.getX(i), p.getZ(i));
+          path.lineTo(p.getX(i + 1), p.getZ(i + 1));
+          path.lineTo(p.getX(i + 2), p.getZ(i + 2));
+          path.closePath();
+        }
+      }
+      return { ratio: 1, gone: false, inner: !g, path, rects: m.boxes.map((b) => [b.min.x, b.min.z, b.max.x, b.max.z]) };
+    });
   }
 
   /** The hangar edited this aircraft's saved loadout: pick it up on the live fighter. */
@@ -717,6 +739,7 @@ export class Game {
     this.pullUp = 0;
     this.boundaryTimer = WORLD_BOUNDARY.countdown;
     this.fighter?.reset();
+    this.hitCam.reset();
     this.player.object.visible = true;
     this.hurtK = 0;
     this.serviceTimer = 0;
@@ -898,7 +921,16 @@ export class Game {
   private renderFrame(dt: number): void {
     const p = this.player;
     p.syncVisual(this.alpha, dt);
-    p.model.root.visible = this.rig.mode !== 'cockpit' || this.crashed || this.rig.cineW > 0.02; // cockpit-lite: no airframe in view
+    // from the seat you see the cockpit, the wings and the tail, but not the nose section you are sitting in
+    const seat = this.rig.mode === 'cockpit' && !this.crashed && this.rig.cineW <= 0.02 && !this.spectating && p.object.visible;
+    p.model.setSeatView?.(seat);
+    this.cockpit3d.group.visible = seat;
+    if (seat) {
+      if (this.cockpit3d.group.parent !== p.object) p.object.add(this.cockpit3d.group);
+      const f = p.flight;
+      this.cockpit3d.update(dt, cameraFor(p.def).cockpit, p.controls.pitch, p.controls.roll, p.controls.throttle, f.gLoad, f.beta * 4);
+    }
+    Aircraft.eye.copy(this.rig.camera.position);
     if (this.state === 'playing') this.rig.update(dt, this.rigTarget(), this.groundAt);
     this.combat.render(this.alpha);
     this.range.render(this.alpha, dt, this.quality.trails);
@@ -913,6 +945,8 @@ export class Game {
     this.smoke.update(dt);
     this.fire.update(dt);
     this.renderer.render(this.world.scene, this.rig.camera, dt);
+    this.hitCam.update(dt, this.state === 'playing' && this.settings.value.hitCam && !this.crashed);
+    this.hitCam.render(this.renderer.gl);
     this.drawHud(dt);
   }
 
@@ -947,6 +981,8 @@ export class Game {
       quat: p.object.quaternion,
       speedNorm: p.flight.speed / def.flight.maxSpeed,
       ab: p.flight.abLevel,
+      g: p.flight.gLoad,
+      buffet: p.flight.buffet,
       distance: cf.distance * this.settings.value.cameraDistance,
       height: cf.height * (0.6 + 0.4 * this.settings.value.cameraDistance),
       cockpit: cf.cockpit,
@@ -1386,6 +1422,7 @@ export class Game {
       case 'hit': {
         if (e.attacker && e.attacker.id === me.id && e.victim !== me) {
           this.hitK = 1;
+          if (e.victim instanceof Fighter && this.settings.value.hitCam) this.hitCam.onHit(e.victim);
           if (dmgNumbers && e.damage >= 0.5) {
             // merge a burst of cannon hits into one growing number
             const n = this.numbers.find((x) => x.victim === e.victim.id && x.age < 0.45 && !x.kill);
@@ -1429,10 +1466,20 @@ export class Game {
         break;
       }
       case 'damage-events': {
-        if (e.victim !== me) break;
+        if (e.victim !== me) {
+          for (const ev of e.events) {
+            const t = HitCam.describe(ev);
+            if (t) this.hitCam.note(e.victim as Fighter, t);
+          }
+          break;
+        }
         for (const ev of e.events) {
           if (ev.type === 'gear-lost') this.say('LANDING GEAR DESTROYED', 2.4);
-          if (ev.type === 'rip') this.say(ev.part === 'tail' ? 'TAIL LOST' : ev.part === 'wingL' ? 'LEFT WING LOST' : 'RIGHT WING LOST', 2.6);
+          if (ev.type === 'rip') this.say(`${PART_LABEL[ev.part].toUpperCase()} LOST`, 2.6);
+          else if (ev.type === 'engine-out') this.say(me.damage.byKind('engine').length > 1 ? `${ev.engine === 0 ? 'LEFT' : 'RIGHT'} ENGINE OUT` : 'ENGINE OUT', 2.6);
+          else if (ev.type === 'controls-out') this.say('FLIGHT CONTROLS FAILING', 2.6);
+          else if (ev.type === 'radar-out') this.say('RADAR DESTROYED', 2.4);
+          else if (ev.type === 'pilot-hit') this.say('PILOT WOUNDED', 2.4);
           else if (ev.type === 'engine-fire') this.say('ENGINE FIRE', 2.4);
           else if (ev.type === 'fire') this.say('FIRE', 2.2);
           else if (ev.type === 'leak') this.say('FUEL LEAK', 2.4);
@@ -1837,6 +1884,7 @@ export class Game {
       power: f.power,
       ab: f.abLevel,
       g: f.gLoad,
+      strain: f.strain,
       gMax: p.def.flight.gLimit * f.difficulty.gMul,
       aoaDeg: f.aoa / DEG,
       aoaStallDeg: p.def.flight.aoaStall,

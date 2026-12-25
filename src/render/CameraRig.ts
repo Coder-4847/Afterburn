@@ -9,6 +9,9 @@ export interface RigTarget {
   quat: Quaternion;
   /** 0..1 fraction of top speed (drives FOV kick). */
   speedNorm: number;
+  /** Load factor and 0..1 airframe buffet. */
+  g?: number;
+  buffet?: number;
   ab: number;
   distance: number;
   height: number;
@@ -55,6 +58,10 @@ export class CameraRig {
   /** The chase camera's lagged orientation (before the look offset), kept for the target view. */
   private basis = new Quaternion();
   private t = 0;
+  /** Smoothed load felt by the camera: sinks and trails under G, surges when the burner lights. */
+  private gLag = 1;
+  private surge = 0;
+  private lastAb = 0;
   private lastMode: CameraMode = 'chase';
   /** 0..1: how far the cinematic signature-move view has taken over (eased in and out). */
   cineW = 0;
@@ -112,6 +119,11 @@ export class CameraRig {
     }
     this.cineRaw = clamp(this.cineRaw + (cin?.active ? dt / 0.5 : -dt / 0.8), 0, 1);
     const w = (this.cineW = this.cineRaw * this.cineRaw * (3 - 2 * this.cineRaw));
+    this.gLag = damp(this.gLag, clamp(tg.g ?? 1, -3, 10), 3.5, dt);
+    // lighting the burner shoves the aircraft away from the camera for a moment
+    const kick = Math.max(0, tg.ab - this.lastAb) / Math.max(dt, 1e-3);
+    this.lastAb = tg.ab;
+    this.surge = damp(this.surge, clamp(kick * 0.35, 0, 1), kick > 0.1 ? 6 : 1.2, dt);
     let qFrame = tg.quat;
     if (cin && w > 0.0005) {
       // heading follows the velocity (held through a vertical stretch where it is undefined), pitch is a damped share of it
@@ -154,7 +166,7 @@ export class CameraRig {
     this.lastMode = this.mode;
 
     this.shake = damp(this.shake, 0, CAMERA.shakeDecay, dt);
-    const shakeAmt = (this.shakeEnabled ? this.shake + tg.ab * 0.05 + Math.pow(clamp(tg.speedNorm, 0, 1), 3) * 0.03 : 0) * (1 - 0.7 * w);
+    const shakeAmt = (this.shakeEnabled ? this.shake + tg.ab * 0.05 + Math.pow(clamp(tg.speedNorm, 0, 1), 3) * 0.05 + (tg.buffet ?? 0) * 0.4 : 0) * (1 - 0.7 * w);
 
     // the cockpit view is computed first; during a move the exterior shot is blended over it
     const inCockpit = this.mode === 'cockpit';
@@ -199,7 +211,9 @@ export class CameraRig {
     _qb.multiply(_ql);
 
     // orbit position about the aircraft (looking around swings the camera around it); a move pulls out and swings to one side
-    _off.set(0, tg.height * (1 + 0.2 * w), tg.distance * (1 + (this.cineDist - 1) * w)).applyQuaternion(_qb);
+    const pull = clamp((this.gLag - 1) / 8, -0.3, 1) * (1 - w);
+    const sp = Math.pow(clamp(tg.speedNorm, 0, 1.1), 2) * (1 - w);
+    _off.set(0, tg.height * (1 + 0.2 * w - 0.42 * pull), tg.distance * (1 + (this.cineDist - 1) * w + 0.1 * this.surge + 0.07 * sp - 0.05 * pull)).applyQuaternion(_qb);
     if (w > 0.0005) _off.applyAxisAngle(this.up, this.cineSide * this.cineAzim * w);
     cam.position.copy(tg.pos).add(_off);
     const gh = groundHeightAt(cam.position.x, cam.position.z);

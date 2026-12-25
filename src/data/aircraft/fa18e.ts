@@ -56,6 +56,6 @@ export const FA18E: AircraftDef = {
       { k: 'box', p: [0.42, 0.4, 4.4], s: [0.5, 0.03, 1.1], mirror: true, mat: 'dark' },
     ],
     gear: { mainX: 1.5, mainZ: 0.55, noseZ: 0.17, mainR: 0.36, noseR: 0.22 },
-    colors: { body: 0x78808a, accent: 0x3aa0ff, dark: 0x2c3138 },
+    colors: { body: 0x828f9d, accent: 0x3aa0ff, dark: 0x292e35, camo: 0x66727f, belly: 0x9aa7b3, pattern: 3 },
   },
 };

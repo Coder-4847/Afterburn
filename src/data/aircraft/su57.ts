@@ -20,7 +20,7 @@ export const SU57: AircraftDef = {
   flight: {
     stallSpeed: 50, maxSpeed: 650, twMil: 0.8, twAb: 1.2,
     pitchRate: 0.82, rollRate: 3.4, yawRate: 0.44, gLimit: 9.5, aoaStall: 30,
-    gearHeight: 2.35, bellyHeight: 1.15, energyBleed: 0.85, thrustVectoring: 1,
+    gearHeight: 2.35, bellyHeight: 1.15, energyBleed: 0.85, thrustVectoring: 1, stiffness: 0.18,
   },
   ratings: { speed: 5, agility: 5, firepower: 4, durability: 4, stealth: 4 },
   hp: 125, rcs: 0.1,
@@ -59,6 +59,6 @@ export const SU57: AircraftDef = {
       { k: 'vent', p: [1.8, 0.2, 13.0], s: [0.3, 0.8, 5], r: [0, 0, Math.PI / 2], mirror: true, mat: 'dark' },
     ],
     gear: { mainX: 1.8, mainZ: 0.56, noseZ: 0.18, mainR: 0.36, noseR: 0.22 },
-    colors: { body: 0x6c737d, accent: 0xff4a4a, dark: 0x2b2f35 },
+    colors: { body: 0x8d9aa8, accent: 0xff4a4a, dark: 0x262a30, camo: 0x48566a, third: 0x2c3543, belly: 0xa9c0d0, pattern: 2, scale: 3.2 },
   },
 };

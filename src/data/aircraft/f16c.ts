@@ -21,7 +21,7 @@ export const F16C: AircraftDef = {
   flight: {
     stallSpeed: 54, maxSpeed: 580, twMil: 0.62, twAb: 1.08,
     pitchRate: 0.74, rollRate: 3.9, yawRate: 0.38, gLimit: 9, aoaStall: 26,
-    gearHeight: 1.9, bellyHeight: 0.95, energyBleed: 1.0, thrustVectoring: 0,
+    gearHeight: 1.9, bellyHeight: 0.95, energyBleed: 0.88, thrustVectoring: 0, stiffness: 0.2,
   },
   ratings: { speed: 4, agility: 5, firepower: 3, durability: 2, stealth: 2 },
   hp: 100, rcs: 1.2,
@@ -64,6 +64,6 @@ export const F16C: AircraftDef = {
       { k: 'box', p: [0, -0.37, 1.3], s: [0.4, 0.02, 0.7], mat: 'dark' },
     ],
     gear: { mainX: 1.18, mainZ: 0.54, noseZ: 0.19, mainR: 0.3, noseR: 0.2 },
-    colors: { body: 0x7f868f, accent: 0x3aa0ff, dark: 0x2a3038 },
+    colors: { body: 0x8a949f, accent: 0x3aa0ff, dark: 0x272c33, camo: 0x59636f, belly: 0xa5afb8, pattern: 3 },
   },
 };

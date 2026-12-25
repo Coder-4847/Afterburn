@@ -1,15 +1,18 @@
 import {
-  BoxGeometry, ConeGeometry, BufferAttribute, BufferGeometry, Color, CylinderGeometry, Euler, Float32BufferAttribute, Group, Matrix4, Mesh, MeshStandardMaterial,
+  BoxGeometry, CircleGeometry, ConeGeometry, PlaneGeometry, BufferAttribute, BufferGeometry, Color, CylinderGeometry, Euler, Float32BufferAttribute, Group, Matrix4, Mesh, MeshStandardMaterial,
   Shape, ShapeGeometry, SphereGeometry, TorusGeometry, Vector3,
   type Material, type Object3D,
 } from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { clamp, damp, lerp } from '../core/math';
+import { clamp, damp, lerp, mulberry32 } from '../core/math';
+import { PART_IDS, cutsFor, type Cuts, type PartId } from '../damage/parts';
 import { Afterburner } from './Afterburner';
 import { refineSections, fullSections, secAt, type FullSection } from './sections';
 export { secAt };
 import type { AircraftDef, DetailSpec, FinSpec, IntakeSpec, ModelSpec, PodSpec } from './AircraftDef';
 import { SKIN_TILE, makeJetMaterials, type JetMaterials } from './Materials';
+import { lodGeometry } from './SimpleJet';
+import { Marks } from './SkinDamage';
 import { armamentFor, type Armament } from '../data/stations';
 import { STORES, type StoreDef } from '../data/weapons';
 
@@ -22,6 +25,8 @@ export interface JetState {
   roll: number;
   yaw: number;
   airbrake: number;
+  /** 0..1 weapon bay doors open. */
+  bay?: number;
 }
 
 /** Anything that can stand in for the aircraft's visual (procedural build or a loaded .glb). */
@@ -31,7 +36,16 @@ export interface ModelHandle {
   /** Local-space points for wingtip vortices and exhaust trails. */
   wingtips: Vector3[];
   nozzles: Vector3[];
-  /** Local-space eye point for the cockpit camera, if the model defines one. */
+  /** Breakable parts, when the model has them. */
+  parts?: Record<PartId, Group>;
+  /** A bullet hole or a burn at a model-space point. */
+  mark?(p: Vector3, radius: number, burn: boolean): void;
+  /** Show or hide a breakable part. */
+  setPart?(id: PartId, on: boolean): void;
+  /** Looking out from the pilot's seat: leave out the nose section around the eye. */
+  setSeatView?(on: boolean): void;
+  /** Pick the level of detail for a camera distance (m). */
+  setLod?(dist: number): void;
   dispose(): void;
 }
 
@@ -170,8 +184,43 @@ function polySlab(pts: Vector3[], origin: Vector3, n: Vector3, thick: (p: Vector
   const g = new BufferGeometry();
   g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
   g.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
+  outward(g);
   g.computeVertexNormals();
   return g;
+}
+
+/** Make a closed mesh's faces point outward (mirrored left-hand surfaces come out inside-out). */
+function outward(g: BufferGeometry): void {
+  const p = g.attributes.position;
+  const ix = g.index;
+  const n = ix ? ix.count : p.count;
+  const at = (i: number): number => (ix ? ix.getX(i) : i);
+  const a = new Vector3();
+  const b = new Vector3();
+  const c = new Vector3();
+  const o = new Vector3().fromBufferAttribute(p, 0);
+  let vol = 0;
+  for (let i = 0; i < n; i += 3) {
+    a.fromBufferAttribute(p, at(i)).sub(o);
+    b.fromBufferAttribute(p, at(i + 1)).sub(o);
+    c.fromBufferAttribute(p, at(i + 2)).sub(o);
+    vol += a.dot(b.cross(c));
+  }
+  if (vol >= 0) return;
+  const swap = (arr: { [i: number]: number }, size: number): void => {
+    for (let i = 0; i < n; i += 3) for (let k = 0; k < size; k++) {
+      const u = (i + 1) * size + k;
+      const v = (i + 2) * size + k;
+      const t = arr[u];
+      arr[u] = arr[v];
+      arr[v] = t;
+    }
+  };
+  if (ix) swap(ix.array as Uint16Array, 1);
+  else {
+    swap(p.array as Float32Array, 3);
+    if (g.attributes.uv) swap(g.attributes.uv.array as Float32Array, 2);
+  }
 }
 
 /** Half thickness of a NACA 4-digit style section as a fraction of the maximum thickness (0.5 at about 30% chord, 0 at both ends). */
@@ -245,6 +294,7 @@ function foilPatch(
   g.setAttribute('position', new Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
+  outward(g);
   g.computeVertexNormals();
   return g;
 }
@@ -266,7 +316,7 @@ function shade(g: BufferGeometry, tint = 1): void {
   g.setAttribute('color', new BufferAttribute(col, 3));
 }
 
-type Kind = 'ail' | 'flap' | 'stab' | 'canard' | 'rudder' | 'brake';
+type Kind = 'ail' | 'flap' | 'stab' | 'canard' | 'rudder' | 'brake' | 'bay';
 interface Mover {
   g: Group;
   axis: Vector3;
@@ -283,11 +333,20 @@ export class JetModel implements ModelHandle {
   readonly root = new Group();
   readonly wingtips: Vector3[] = [];
   readonly nozzles: Vector3[] = [];
-  /** Detachable parts (shot off by the damage model). */
-  readonly parts = { wingL: new Group(), wingR: new Group(), tail: new Group() };
+  /** Everything that comes off when it is shot off, plus the three fuselage sections. */
+  readonly parts = Object.fromEntries(PART_IDS.map((id) => [id, new Group()])) as Record<PartId, Group>;
+  /** The full-detail aircraft, and the few-hundred-triangle one used beyond about a kilometre. */
+  private detail = new Group();
+  private lod: Mesh;
+  private fx = new Group();
+  private gone = new Set<PartId>();
+  /** Build groups: their contents are handed out to the parts by bake(). */
+  private hull = new Group();
+  private wings = { L: new Group(), R: new Group() };
+  private cut: Cuts;
+  private nozzleAll: Group[] = [];
   /** Visible weapon stores, indexed by station. */
   private stores: (Group | null)[] = [];
-  private storeRoot = new Group();
   private movers: Mover[] = [];
   private nozzleGroups: Group[] = [];
   private afterburners: Afterburner[] = [];
@@ -298,6 +357,7 @@ export class JetModel implements ModelHandle {
   private geoms: BufferGeometry[] = [];
   private skin: Set<Material>;
   private marks = true;
+  private bay = 0;
   private t = 0;
   private sp = 0;
   private sr = 0;
@@ -307,9 +367,12 @@ export class JetModel implements ModelHandle {
 
   constructor(readonly def: AircraftDef, teamColor: number) {
     const spec = def.model;
-    this.mats = makeJetMaterials(spec.colors, teamColor, def.id.length * 17 + def.id.charCodeAt(0));
-    this.skin = new Set<Material>([this.mats.body, this.mats.flat, this.mats.dark, this.mats.accent, this.mats.strut]);
-    this.root.add(this.parts.wingL, this.parts.wingR, this.parts.tail, this.storeRoot);
+    this.mats = makeJetMaterials(spec, teamColor, def.id.length * 17 + def.id.charCodeAt(0));
+    const M = this.mats;
+    this.skin = new Set<Material>([M.body, M.dark, M.accent, M.strut, M.guts, M.intake, M.tyre]);
+    this.cut = cutsFor(def);
+    this.root.add(this.detail, this.fx);
+    for (const id of PART_IDS) this.detail.add(this.parts[id]);
     this.buildFuselage(spec);
     this.buildPods(spec);
     this.buildWings(spec);
@@ -320,41 +383,141 @@ export class JetModel implements ModelHandle {
     this.buildMarkings(spec);
     this.buildPylons(def);
     this.buildGear(spec);
+    this.buildGuts(spec);
     this.bake();
+    this.lod = new Mesh(lodGeometry(def, teamColor), lodMaterial());
+    this.lod.visible = false;
+    this.root.add(this.lod);
     this.root.userData.def = def.id;
   }
 
   /**
-   * A jet is built from ~100 parts, which is far too many draw calls for twenty of them (and again for every shadow pass).
-   * Everything that never moves relative to its holder (fuselage, wing slabs, pods, intakes, canopy, fins, details) is merged
-   * into one mesh per material. Control surfaces, nozzles, afterburners, landing gear and weapon stores stay separate: they
-   * animate or can disappear. The wings and the tail keep their own holders so the damage model can still rip them off.
+   * A jet is built from ~150 pieces, which is far too many draw calls for a dozen of them (and again for every shadow pass).
+   * Everything opaque becomes one mesh per breakable part, whatever its colour: paint, trim, rubber and metal differ only in vertex
+   * attributes. Pieces modelled on the hull or a wing are shared out between the parts on either side of each break line, triangle by
+   * triangle with a little noise, so the skin is seamless until something tears and ragged once it has.
    */
   private bake(): void {
-    const skip = new Set<Object3D>([this.parts.wingL, this.parts.wingR, this.parts.tail, this.storeRoot, this.nose, this.mainL, this.mainR]);
-    for (const m of this.movers) skip.add(m.g);
-    for (const g of this.nozzleGroups) skip.add(g);
-    for (const b of this.afterburners) skip.add(b.group);
-    for (const holder of [this.root, this.parts.wingL, this.parts.wingR, this.parts.tail]) this.bakeHolder(holder, skip);
+    const cut = this.cut;
+    const jag = (a: number, b: number): number => (Math.sin(a * 7.3 + b * 3.1) + Math.sin(a * 13.7 - b * 5.9)) * 0.11;
+    const hullPart = (x: number, y: number, z: number): PartId => {
+      const zz = z + jag(x * 2, y * 2);
+      return zz < cut.zNose ? 'nose' : zz < cut.zAft ? 'mid' : 'aft';
+    };
+    const wingPart = (s: 'L' | 'R') => (x: number, _y: number, z: number): PartId =>
+      (Math.abs(x) + jag(z, 1) < cut.xWing ? `wing${s}i` : `wing${s}o`) as PartId;
+    this.share(this.hull, hullPart);
+    this.share(this.wings.L, wingPart('L'));
+    this.share(this.wings.R, wingPart('R'));
+    for (const id of PART_IDS) this.mergeGroup(this.parts[id]);
+    for (const m of this.movers) this.mergeGroup(m.g);
+    for (const g of [this.nose, this.mainL, this.mainR, ...this.nozzleAll]) this.mergeGroup(g);
+    // rest-pose position of every skin vertex in model space: paint and battle damage are drawn from it
+    this.root.updateMatrixWorld(true);
+    const v = new Vector3();
+    this.root.traverse((o) => {
+      const mesh = o as Mesh;
+      if (!mesh.isMesh || mesh.material !== this.mats.body) return;
+      const p = mesh.geometry.attributes.position;
+      const rest = new Float32Array(p.count * 3);
+      for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i).applyMatrix4(mesh.matrixWorld);
+        rest[i * 3] = v.x;
+        rest[i * 3 + 1] = v.y;
+        rest[i * 3 + 2] = v.z;
+      }
+      mesh.geometry.setAttribute('aRest', new BufferAttribute(rest, 3));
+    });
   }
 
-  private bakeHolder(holder: Group, skip: Set<Object3D>): void {
+  /** Hand the static meshes of a build group out to the breakable parts. */
+  private share(src: Group, pick: (x: number, y: number, z: number) => PartId): void {
+    src.updateMatrixWorld(true);
+    const meshes: Mesh[] = [];
+    src.traverse((o) => { if ((o as Mesh).isMesh) meshes.push(o as Mesh); });
+    for (const mesh of meshes) {
+      const g = (mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()).applyMatrix4(mesh.matrixWorld);
+      g.computeBoundingBox();
+      const bb = g.boundingBox!;
+      const put = (geo: BufferGeometry, id: PartId): void => {
+        const m = new Mesh(geo, mesh.material);
+        m.castShadow = mesh.castShadow;
+        m.userData = mesh.userData;
+        this.geoms.push(geo);
+        this.parts[id].add(m);
+      };
+      if (Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) < 1.1) {
+        put(g, pick((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2));
+      } else {
+        const p = g.attributes.position;
+        const lists = new Map<PartId, number[]>();
+        for (let i = 0; i < p.count; i += 3) {
+          const id = pick((p.getX(i) + p.getX(i + 1) + p.getX(i + 2)) / 3, (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3, (p.getZ(i) + p.getZ(i + 1) + p.getZ(i + 2)) / 3);
+          let l = lists.get(id);
+          if (!l) lists.set(id, (l = []));
+          l.push(i, i + 1, i + 2);
+        }
+        if (lists.size === 1) put(g, [...lists.keys()][0]);
+        else {
+          for (const [id, idx] of lists) {
+            const q = new BufferGeometry();
+            for (const name of Object.keys(g.attributes)) {
+              const at = g.attributes[name] as BufferAttribute;
+              const n = at.itemSize;
+              const arr = new Float32Array(idx.length * n);
+              for (let i = 0; i < idx.length; i++) for (let k = 0; k < n; k++) arr[i * n + k] = (at.array as Float32Array)[idx[i] * n + k];
+              q.setAttribute(name, new BufferAttribute(arr, n));
+            }
+            put(q, id);
+          }
+          g.dispose();
+        }
+      }
+      const i = this.geoms.indexOf(mesh.geometry);
+      if (i >= 0) this.geoms.splice(i, 1);
+      mesh.geometry.dispose();
+    }
+    src.clear();
+  }
+
+  /** Merge a group's own meshes (and plain sub-groups) into one per real material. Moving sub-groups are left alone. */
+  private mergeGroup(holder: Group): void {
+    const stop = new Set<Object3D>([...this.movers.map((m) => m.g), ...this.nozzleAll, this.nose, this.mainL, this.mainR]);
     const buckets = new Map<string, { mat: Material; shadow: boolean; geos: BufferGeometry[] }>();
     const dead: Mesh[] = [];
     const walk = (o: Object3D, parent: Matrix4): void => {
       for (const child of o.children) {
-        if (skip.has(child)) continue;
+        if (stop.has(child)) continue;
         child.updateMatrix();
         const m = new Matrix4().multiplyMatrices(parent, child.matrix);
         const mesh = child as Mesh;
-        if (mesh.isMesh && !Array.isArray(mesh.material)) {
-          const g = (mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()).applyMatrix4(m);
-          const key = [mesh.material.uuid, mesh.castShadow, Object.keys(g.attributes).sort().join(',')].join('|');
-          let b = buckets.get(key);
-          if (!b) buckets.set(key, (b = { mat: mesh.material, shadow: mesh.castShadow, geos: [] }));
-          b.geos.push(g);
-          dead.push(mesh);
-        } else walk(child, m);
+        if (!mesh.isMesh) {
+          walk(child, m);
+          continue;
+        }
+        const token = mesh.material as MeshStandardMaterial;
+        const g = (mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()).applyMatrix4(m);
+        let mat: Material = token;
+        if (this.skin.has(token)) {
+          mat = this.mats.body;
+          const n = g.attributes.position.count;
+          const paint = token === this.mats.body;
+          const at = new Float32Array(n * 3);
+          const col = g.attributes.color as BufferAttribute;
+          for (let i = 0; i < n; i++) {
+            at[i * 3] = paint ? 1 : 0;
+            at[i * 3 + 1] = token.metalness;
+            at[i * 3 + 2] = token.roughness;
+            if (!paint) col.setXYZ(i, col.getX(i) * token.color.r, col.getY(i) * token.color.g, col.getZ(i) * token.color.b);
+          }
+          g.setAttribute('aMat', new BufferAttribute(at, 3));
+          if (!g.attributes.uv) g.setAttribute('uv', new BufferAttribute(new Float32Array(n * 2), 2));
+        }
+        const key = [mat.uuid, mat === this.mats.body || mesh.castShadow, Object.keys(g.attributes).sort().join(',')].join('|');
+        let b = buckets.get(key);
+        if (!b) buckets.set(key, (b = { mat, shadow: mat === this.mats.body || mesh.castShadow, geos: [] }));
+        b.geos.push(g);
+        dead.push(mesh);
       }
     };
     walk(holder, new Matrix4());
@@ -376,9 +539,64 @@ export class JetModel implements ModelHandle {
     }
   }
 
+  /** What shows once the airframe is open: bulkheads, frames, stringers and cable runs just inside each break line. */
+  private buildGuts(spec: ModelSpec): void {
+    const L = spec.length;
+    const cut = this.cut;
+    const guts = this.mats.guts;
+    const bare = this.mats.strut;
+    const rnd = mulberry32(this.def.id.length * 131 + this.def.id.charCodeAt(1));
+    for (const [z, fore, aft] of [[cut.zNose, 'nose', 'mid'], [cut.zAft, 'mid', 'aft']] as [number, PartId, PartId][]) {
+      for (const [id, dir] of [[fore, -1], [aft, 1]] as [PartId, number][]) {
+        const zz = z + dir * 0.34;
+        const s = secAt(spec, (zz + L / 2) / L);
+        const hw = s.hw * 0.93;
+        const hh = s.hh * 0.92;
+        const disc = loft([{ z: zz - 0.03, hw, hh, cx: 0, cy: s.yc }, { z: zz + 0.03, hw, hh, cx: 0, cy: s.yc }], spec.shapeN ?? 2.5, 20, true, true);
+        this.mesh(disc, guts, this.parts[id], false);
+        for (let k = 0; k < 11; k++) {
+          const a = (k / 11) * Math.PI * 2 + rnd() * 0.3;
+          const len = 0.3 + rnd() * 0.42;
+          const rod = this.mesh(new BoxGeometry(0.03 + rnd() * 0.05, 0.03 + rnd() * 0.04, len), rnd() < 0.55 ? bare : guts, this.parts[id], false);
+          const k2 = 0.35 + rnd() * 0.45;
+          rod.position.set(Math.cos(a) * hw * k2, s.yc + Math.sin(a) * hh * k2, zz - dir * len * 0.45);
+          rod.rotation.set((rnd() - 0.5) * 0.4, (rnd() - 0.5) * 0.4, rnd());
+        }
+      }
+    }
+    const w = spec.wing;
+    const z0 = -L / 2 + w.zRoot * L;
+    const half = w.span / 2 - cut.xRoot;
+    const at = (s: number, t: number, c: number) => new Vector3(s * (cut.xRoot + half * t), w.y + half * t * w.dihedral, z0 + w.sweep * t + lerp(w.rootChord, w.tipChord, t) * c);
+    for (const s of [1, -1]) {
+      const S = s > 0 ? 'R' : 'L';
+      for (const [tc, id, dir] of [[cut.tWing, `wing${S}i`, -1], [cut.tWing, `wing${S}o`, 1], [0.04, `wing${S}i`, 1]] as [number, PartId, number][]) {
+        const t = tc + (dir * 0.3) / half;
+        const th = lerp(w.thickness, w.thickness * 0.34, t);
+        this.mesh(foilPatch((u) => at(s, u, 0.03), (u) => at(s, u, 0.9), t - 0.006, t + 0.006, 0, 0.8, new Vector3(0, 1, 0), () => th * 0.9, new Vector3(), 1, 8), guts, this.parts[id], false);
+        for (const c of [0.18, 0.38, 0.6]) {
+          const len = 0.35 + rnd() * 0.35;
+          const p = at(s, t - (dir * len * 0.5) / half, c);
+          const spar = this.mesh(new BoxGeometry(len, th * 0.5, 0.05), rnd() < 0.6 ? bare : guts, this.parts[id], false);
+          spar.position.copy(p);
+          spar.rotation.y = (rnd() - 0.5) * 0.3;
+        }
+      }
+    }
+    // stubs left where the tail surfaces were
+    const stub = (x: number, y: number, z: number): void => {
+      this.mesh(new BoxGeometry(0.16, 0.1, 0.5), bare, this.parts.aft, false).position.set(x, y, z);
+    };
+    if (spec.hstab) {
+      const t = spec.hstab;
+      const xr = t.xRoot ?? secAt(spec, t.zRoot + 0.04).hw * 0.82;
+      for (const s of [1, -1]) stub(s * xr, t.y, -L / 2 + t.zRoot * L + t.rootChord * 0.45);
+    }
+  }
+
   // ---- small helpers ------------------------------------------------------------------------
 
-  private mesh(g: BufferGeometry, m: Material, parent: Group = this.root, shadow = true): Mesh {
+  private mesh(g: BufferGeometry, m: Material, parent: Group = this.hull, shadow = true): Mesh {
     if (this.skin.has(m)) shade(g);
     const mesh = new Mesh(g, m);
     mesh.castShadow = shadow;
@@ -389,7 +607,7 @@ export class JetModel implements ModelHandle {
   }
 
   /** A pivoting control surface: geometry is stored relative to the pivot so rotating the group hinges it. */
-  private surface(pts: Vector3[], pivot: Vector3, axis: Vector3, n: Vector3, thick: (p: Vector3) => number, kind: Kind, side: number, mat: Material, parent: Group = this.root): Group {
+  private surface(pts: Vector3[], pivot: Vector3, axis: Vector3, n: Vector3, thick: (p: Vector3) => number, kind: Kind, side: number, mat: Material, parent: Group = this.hull): Group {
     const g = new Group();
     g.position.copy(pivot);
     this.mesh(polySlab(pts, pivot, n, thick), mat, g);
@@ -405,7 +623,7 @@ export class JetModel implements ModelHandle {
   ): Group {
     const g = new Group();
     g.position.copy(pivot);
-    this.mesh(foilPatch(LE, TE, t0, t1, s0, s1, n, thick, pivot), this.mats.flat, g);
+    this.mesh(foilPatch(LE, TE, t0, t1, s0, s1, n, thick, pivot), this.mats.body, g);
     parent.add(g);
     this.movers.push({ g, axis: axis.clone().normalize(), kind, side });
     return g;
@@ -505,7 +723,7 @@ export class JetModel implements ModelHandle {
   // ---- national markings ----------------------------------------------------------------------
 
   /** A flat marking made of coloured polygons (vertex colours), laid on a surface facing `n` (one of +-x, +-y). */
-  private decal(p: Vector3, n: 'x+' | 'x-' | 'y+' | 'y-', r: number, mark: { ring: [number, number][]; star?: [number, number]; bars?: boolean }, parent: Group = this.root): void {
+  private decal(p: Vector3, n: 'x+' | 'x-' | 'y+' | 'y-', r: number, mark: { ring: [number, number][]; star?: [number, number]; bars?: boolean }, parent: Group = this.hull): void {
     const parts: BufferGeometry[] = [];
     const paint = (geo: BufferGeometry, hex: number, lift: number): void => {
       const c = new Color(hex);
@@ -587,7 +805,7 @@ export class JetModel implements ModelHandle {
     const th = lerp(w.thickness, w.thickness * 0.34, t) * 0.5;
     const side = (this.def.faction === 'west' && this.def.id !== 'rafale' && this.def.id !== 'typhoon') ? 0.82 : 1;
     for (const sx of [1, -1]) {
-      const pg = sx > 0 ? this.parts.wingR : this.parts.wingL;
+      const pg = sx > 0 ? this.wings.R : this.wings.L;
       this.decal(new Vector3(sx * x, yw + th * 0.9 + 0.004, zc), 'y+', r * side, { ...mark, bars: false }, pg);
       this.decal(new Vector3(sx * x, yw - th * 0.9 - 0.004, zc), 'y-', r * side, { ...mark, bars: false }, pg);
     }
@@ -623,14 +841,15 @@ export class JetModel implements ModelHandle {
       const hinge = (t: number) => TE(t).lerp(LE(t), hingeC);
       const thickT = (t: number) => lerp(w.thickness, w.thickness * 0.34, t);
       const origin = new Vector3();
-      const pg = s > 0 ? this.parts.wingR : this.parts.wingL;
+      const S = s > 0 ? 'R' : 'L';
+      const pg = this.wings[S];
       const sH = 1 - hingeC; // chord fraction of the hinge line
 
       // the fixed wing is an aerofoil from the leading edge to the hinge line; flap and aileron are the rear of the same section
-      this.mesh(foilPatch(LE, TE, 0, 1, 0, sH, up, thickT, origin, 6, 12), this.mats.flat, pg);
+      this.mesh(foilPatch(LE, TE, 0, 1, 0, sH, up, thickT, origin, 14, 12), this.mats.body, pg);
       const axis = hinge(1).sub(hinge(0));
-      this.foilSurface(LE, TE, 0, fs, sH, 1, hinge(fs * 0.5), axis, up, thickT, 'flap', s, pg);
-      this.foilSurface(LE, TE, fs, 1, sH, 1, hinge((fs + 1) / 2), axis, up, thickT, 'ail', s, pg);
+      this.foilSurface(LE, TE, 0, fs, sH, 1, hinge(fs * 0.5), axis, up, thickT, 'flap', s, this.parts[`flap${S}`]);
+      this.foilSurface(LE, TE, fs, 1, sH, 1, hinge((fs + 1) / 2), axis, up, thickT, 'ail', s, this.parts[`ail${S}`]);
 
       // panel gaps: the hinge line (flap | aileron), the flap-aileron break, a leading-edge flap line and the fence line
       const sp = (t: number, c: number) => LE(t).lerp(TE(t), c);
@@ -650,7 +869,7 @@ export class JetModel implements ModelHandle {
         const sx = (t: number) => A.clone().lerp(B, t);
         const tx = (t: number) => R.clone().lerp(B, t);
         const tk = w.thickness * (w.lerx.thick ?? 0.5);
-        this.mesh(foilPatch(sx, tx, 0, 1, 0, 1, up, (t) => tk * (1 - t * 0.55), origin, 4, 10), this.mats.flat, pg);
+        this.mesh(foilPatch(sx, tx, 0, 1, 0, 1, up, (t) => tk * (1 - t * 0.55), origin, 4, 10), this.mats.body, pg);
       }
       if (w.pods) {
         const pod = this.mesh(new CylinderGeometry(0.17, 0.17, 2.6, 14).rotateX(Math.PI / 2), this.mats.dark, pg);
@@ -782,18 +1001,19 @@ export class JetModel implements ModelHandle {
       const muzzle = this.mesh(new CylinderGeometry(0.075, 0.09, 0.5, 10).rotateX(Math.PI / 2), this.mats.dark);
       muzzle.position.set(gx, gy, -L / 2 + gz * L);
     }
-    // weapons-bay doors under the belly
+    // weapons bay: a dark well under two hinged doors that swing down when an internal weapon is released
     if (ft.bay) {
       const [b0, b1, bw] = ft.bay;
       const sec = secAt(spec, (b0 + b1) / 2);
-      for (const dx of [-1, 1]) {
-        const door = this.mesh(new BoxGeometry(0.04, 0.03, (b1 - b0) * L), this.mats.dark);
-        door.position.set(dx * bw, sec.bot + 0.04, -L / 2 + ((b0 + b1) / 2) * L);
+      const z0 = -L / 2 + b0 * L;
+      const len = (b1 - b0) * L;
+      const y = Math.min(secAt(spec, b0).bot, sec.bot, secAt(spec, b1).bot) - 0.012;
+      this.mesh(new BoxGeometry(bw * 1.96, 0.02, len * 0.98), this.mats.intake, this.parts.mid).position.set(0, y, z0 + len / 2);
+      for (const s of [1, -1]) {
+        const pts = [new Vector3(s * bw, y, z0), new Vector3(s * 0.02, y, z0 + 0.12), new Vector3(s * 0.02, y, z0 + len - 0.12), new Vector3(s * bw, y, z0 + len)];
+        this.surface(pts.map((p) => p.setY(y - 0.03)), new Vector3(s * bw, y - 0.03, z0), new Vector3(0, 0, 1), new Vector3(0, 1, 0), () => 0.03, 'bay', s, this.mats.body, this.parts.mid);
       }
-      const door2 = this.mesh(new BoxGeometry(bw * 2, 0.03, 0.04), this.mats.dark);
-      door2.position.set(0, sec.bot + 0.04, -L / 2 + b0 * L);
-      const door3 = this.mesh(new BoxGeometry(bw * 2, 0.03, 0.04), this.mats.dark);
-      door3.position.set(0, sec.bot + 0.04, -L / 2 + b1 * L);
+      for (const zz of [z0, z0 + len]) this.mesh(new BoxGeometry(bw * 2, 0.05, 0.05), this.mats.dark, this.parts.mid).position.set(0, y - 0.02, zz);
     }
     // arrestor hook stub under the tail
     const tail = secAt(spec, 0.97);
@@ -808,13 +1028,14 @@ export class JetModel implements ModelHandle {
     const L = spec.length;
     const up = new Vector3(0, 1, 0);
 
-    const allMoving = (t: { zRoot: number; rootChord: number; tipChord: number; span: number; sweep: number; y: number; dihedral?: number; xRoot?: number; thickness?: number }, kind: 'stab' | 'canard', pivotFrac: number, thickR: number, parent: Group) => {
+    const allMoving = (t: { zRoot: number; rootChord: number; tipChord: number; span: number; sweep: number; y: number; dihedral?: number; xRoot?: number; thickness?: number }, kind: 'stab' | 'canard', pivotFrac: number, thickR: number, holder: 'stab' | 'can') => {
       const z0 = -L / 2 + t.zRoot * L;
       const xr = t.xRoot ?? secAt(spec, t.zRoot + 0.04).hw * 0.82;
       const half = t.span / 2 - xr;
       const dih = t.dihedral ?? 0;
       const thk = t.thickness ?? thickR;
       for (const s of [1, -1]) {
+        const parent = this.parts[`${holder}${s > 0 ? 'R' : 'L'}` as PartId];
         const P = (x: number, z: number) => new Vector3(s * x, t.y + (x - xr) * dih, z);
         const rootLE = P(xr, z0);
         const rootTE = P(xr, z0 + t.rootChord);
@@ -831,10 +1052,11 @@ export class JetModel implements ModelHandle {
         boss.position.set(s * (xr - 0.02), pr.y, pr.z);
       }
     };
-    if (spec.hstab) allMoving(spec.hstab, 'stab', 0.45, 0.2, this.parts.tail);
-    if (spec.canard) allMoving({ ...spec.canard, dihedral: 0 }, 'canard', 0.4, 0.16, this.root);
+    if (spec.hstab) allMoving(spec.hstab, 'stab', 0.45, 0.2, 'stab');
+    if (spec.canard) allMoving({ ...spec.canard, dihedral: 0 }, 'canard', 0.4, 0.16, 'can');
 
-    for (const f of spec.fins) this.buildFin(spec, f);
+    const main = spec.fins.find((f) => f.height > 0);
+    for (const f of spec.fins) this.buildFin(spec, f, f === main);
 
     if (spec.airbrake) {
       const [bz, bl, bw] = spec.airbrakeAt ?? [0.6 * L, 2.2, 0.7];
@@ -847,7 +1069,7 @@ export class JetModel implements ModelHandle {
     }
   }
 
-  private buildFin(spec: ModelSpec, f: FinSpec): void {
+  private buildFin(spec: ModelSpec, f: FinSpec, own: boolean): void {
     const L = spec.length;
     const ventral = f.height < 0;
     const z0 = -L / 2 + f.zRoot * L;
@@ -864,7 +1086,8 @@ export class JetModel implements ModelHandle {
       const grp = new Group();
       grp.position.x = s * xFin;
       grp.rotation.z = -f.cant * s * (ventral ? -1 : 1);
-      this.parts.tail.add(grp);
+      // the main fins break off by themselves; ventral strakes and extra fins stay with the tail section
+      this.parts[!own ? 'aft' : s === 0 ? 'fin' : s > 0 ? 'finR' : 'finL'].add(grp);
       const rootLE = new Vector3(0, yb, z0);
       const rootTE = new Vector3(0, yb, z0 + f.rootChord);
       const tipLE = new Vector3(0, yb + h, z0 + f.sweep);
@@ -878,11 +1101,11 @@ export class JetModel implements ModelHandle {
       const origin = new Vector3();
       const sH = 1 - hingeC;
       if (hasRudder) {
-        this.mesh(foilPatch(LE, TE, 0, 1, 0, sH, xAxis, thickT, origin, 5, 12), this.mats.flat, grp);
-        this.mesh(foilPatch(LE, TE, 0, s0, sH, 1, xAxis, thickT, origin, 1, 6), this.mats.flat, grp);
+        this.mesh(foilPatch(LE, TE, 0, 1, 0, sH, xAxis, thickT, origin, 5, 12), this.mats.body, grp);
+        this.mesh(foilPatch(LE, TE, 0, s0, sH, 1, xAxis, thickT, origin, 1, 6), this.mats.body, grp);
         const g = new Group();
         g.position.copy(hinge(s0));
-        this.mesh(foilPatch(LE, TE, s0, 1, sH, 1, xAxis, thickT, hinge(s0), 4, 6), this.mats.flat, g);
+        this.mesh(foilPatch(LE, TE, s0, 1, sH, 1, xAxis, thickT, hinge(s0), 4, 6), this.mats.body, g);
         grp.add(g);
         this.movers.push({ g, axis: hinge(1).sub(hinge(s0)).normalize(), kind: 'rudder', side: 1 });
         // the rudder hinge gap and a tip antenna fairing
@@ -901,7 +1124,7 @@ export class JetModel implements ModelHandle {
           this.decal(new Vector3(-hf - 0.004, pc.y, pc.z), 'x-', rr, this.markFor(), grp);
         }
       } else {
-        this.mesh(foilPatch(LE, TE, 0, 1, 0, 1, xAxis, thickT, origin, 4, 10), this.mats.flat, grp);
+        this.mesh(foilPatch(LE, TE, 0, 1, 0, 1, xAxis, thickT, origin, 4, 10), this.mats.body, grp);
       }
       if (!ventral) {
         // tip antenna cap, a white tail light and a small RWR blade on the leading edge
@@ -932,7 +1155,7 @@ export class JetModel implements ModelHandle {
           z: z0 + t * it.len, hw: it.w * 0.5 * lerp(1, 0.84, t), hh: it.h * 0.5 * lerp(1, 0.9, t), cx: s * (it.x - toe * t), cy: it.y - drop * t, n, rk,
         });
       }
-      this.mesh(loft(rings, n, 24, true), this.mats.intake, this.root);
+      this.mesh(loft(rings, n, 24, true), this.mats.intake);
       // body skin covers everything but the lip, so only the dark front disc shows
       const shell = loft(rings.slice(1).map((r) => ({ ...r, hw: r.hw * 1.012, hh: r.hh * 1.012 })), n, 24);
       this.mesh(shell, this.mats.body);
@@ -1009,7 +1232,7 @@ export class JetModel implements ModelHandle {
       const base = s.top - 0.24;
       bubble.push({ z: zc + t * gl, hw: Math.max(0.02, hwMax * w), hh: Math.max(0.02, hhMax * h), cx: 0, cy: base + hhMax * h });
     }
-    this.mesh(loft(bubble, 2.3, 28), this.mats.glass, this.root, false);
+    this.mesh(loft(bubble, 2.3, 28), this.mats.glass, this.hull, false);
     // sill: a dark band around the base of the glass
     const sill = bubble.map((r) => ({ ...r, hw: r.hw * 1.03, hh: Math.max(0.025, r.hh * 0.1), cy: r.cy - r.hh * 0.88 }));
     this.mesh(loft(sill, 2.2, 28), this.mats.dark);
@@ -1080,7 +1303,8 @@ export class JetModel implements ModelHandle {
       const grp = new Group();
       grp.position.copy(pivot);
       if (!flat) grp.scale.set(asp, 1 / Math.sqrt(asp), 1);
-      this.root.add(grp);
+      this.parts.aft.add(grp);
+      this.nozzleAll.push(grp);
       // every static nozzle part goes into one geometry per material, so a vectoring nozzle is only two or three draw calls
       const metal: BufferGeometry[] = [];
       const dark: BufferGeometry[] = [];
@@ -1103,8 +1327,7 @@ export class JetModel implements ModelHandle {
           put(metal, new BoxGeometry((w / 8) * 0.9, 0.025, 0.42), fx, hgt * 0.5 - 0.03, 1.4, 0.16);
           put(metal, new BoxGeometry((w / 8) * 0.9, 0.025, 0.42), fx, -hgt * 0.5 + 0.03, 1.4, -0.16);
         }
-        const glow = this.mesh(new BoxGeometry(w * 0.9, hgt * 0.85, 0.5).translate(0, 0, 0.35), this.mats.heat, grp, false);
-        glow.castShadow = false;
+        this.mesh(new PlaneGeometry(w * 0.94, hgt * 0.92), this.mats.heat, grp, false).position.z = -0.1;
       } else {
         // outer shroud, a collar, two overlapping rings of tapered petals and a hot liner
         put(metal, new CylinderGeometry(r * 0.9, r * 1.02, 1.1, 28, 1, true).rotateX(Math.PI / 2), 0, 0, 0.15);
@@ -1121,8 +1344,9 @@ export class JetModel implements ModelHandle {
             metal.push(pg);
           }
         }
-        const liner = this.mesh(new CylinderGeometry(r * 0.7, r * 0.8, 0.9, 20, 1, true).rotateX(Math.PI / 2), this.mats.heat, grp, false);
-        liner.position.z = 0.3;
+        put(metal, new CylinderGeometry(r * 0.74, r * 0.84, 1.3, 24, 1, true).rotateX(Math.PI / 2), 0, 0, 0.1);
+        // the flame holder deep inside: rings and spokes that glow with the throttle
+        this.mesh(new CircleGeometry(r * 0.82, 28), this.mats.heat, grp, false).position.z = -0.3;
       }
       for (const [list, mat] of [[metal, this.mats.nozzle], [dark, this.mats.dark]] as [BufferGeometry[], Material][]) {
         const merged = list.length ? mergeGeometries(list.map((g) => (g.index ? g.toNonIndexed() : g)), false) : null;
@@ -1130,8 +1354,9 @@ export class JetModel implements ModelHandle {
         if (merged) this.mesh(merged, mat, grp);
       }
       const burner = new Afterburner(r);
-      burner.group.position.z = 1.28;
-      grp.add(burner.group);
+      burner.group.position.set(x, y, zp + (flat ? 1.5 : 1.28));
+      if (flat) burner.group.scale.set(asp * 1.1, 0.75, 1);
+      this.fx.add(burner.group);
       this.afterburners.push(burner);
       if (spec.vectoringNozzles) this.nozzleGroups.push(grp);
       this.nozzles.push(new Vector3(x, y, zp + 1.3));
@@ -1140,7 +1365,7 @@ export class JetModel implements ModelHandle {
       // tail sting between the engines
       const sting = this.mesh(new CylinderGeometry(0.07, 0.2, 2.2, 12).rotateX(Math.PI / 2), this.mats.body);
       sting.position.set(0, y + 0.05, L / 2 + 0.1);
-      this.light(new Vector3(0, y + 0.05, L / 2 + 1.2), [2.4, 2.4, 2.4], this.root, 0.05);
+      this.light(new Vector3(0, y + 0.05, L / 2 + 1.2), [2.4, 2.4, 2.4], this.hull, 0.05);
     }
   }
 
@@ -1156,7 +1381,7 @@ export class JetModel implements ModelHandle {
       const pos = g.attributes.position;
       for (let i = 0; i < pos.count; i++) if (pos.getZ(i) < 0) pos.setZ(i, pos.getZ(i) * 0.7 + (pos.getY(i) < 0 ? 0.12 : 0));
       g.computeVertexNormals();
-      const holder = st.kind === 'wing' ? (st.x < 0 ? this.parts.wingL : this.parts.wingR) : this.root;
+      const holder = st.kind === 'wing' ? (st.x < 0 ? this.wings.L : this.wings.R) : this.hull;
       this.mesh(g, this.mats.dark, holder).position.set(st.x, st.y + 0.07, st.z);
     }
   }
@@ -1211,7 +1436,7 @@ export class JetModel implements ModelHandle {
       add(rubber, this.mats.tyre);
       add(hard, this.mats.dark);
       grp.position.set(x, y0, z);
-      this.root.add(grp);
+      this.parts[kind === 'nose' ? 'nose' : 'mid'].add(grp);
     };
     makeLeg(this.nose, 0, -L / 2 + (g.noseZ ?? 0.2) * L, -0.4, noseR, 0.14, 'nose');
     makeLeg(this.mainL, -mainX, -L / 2 + (g.mainZ ?? 0.58) * L, -0.4, mainR, 0.22, 'mainL');
@@ -1222,7 +1447,7 @@ export class JetModel implements ModelHandle {
 
   /** Hang the chosen weapons on their pylons (internal bay stores are not visible). */
   mountStores(items: (string | null)[], arm: Armament): void {
-    for (const g of this.stores) if (g) this.storeRoot.remove(g);
+    for (const g of this.stores) g?.removeFromParent();
     this.stores = items.map((id, i) => {
       const st = arm.stations[i];
       if (!id || !st || st.internal) return null;
@@ -1233,7 +1458,10 @@ export class JetModel implements ModelHandle {
       g.add(w);
       g.position.set(st.x, st.y + (st.kind === 'tip' ? 0 : 0.1), st.z);
       g.traverse((o) => { o.castShadow = true; });
-      this.storeRoot.add(g);
+      // hang it on whatever it is bolted to, so it leaves with that piece of wing
+      const S = st.x < 0 ? 'L' : 'R';
+      const pid: PartId = st.kind === 'belly' || Math.abs(st.x) < this.cut.xRoot ? 'mid' : ((Math.abs(st.x) < this.cut.xWing ? `wing${S}i` : `wing${S}o`) as PartId);
+      this.parts[pid].add(g);
       return g;
     });
   }
@@ -1247,9 +1475,38 @@ export class JetModel implements ModelHandle {
     for (const g of this.stores) if (g) g.visible = true;
   }
 
-  /** Reveal wings and tail again (after a repair / respawn). */
+  setPart(id: PartId, on: boolean): void {
+    if (this.gone.has(id) === !on) return;
+    if (on) this.gone.delete(id);
+    else this.gone.add(id);
+    this.parts[id].visible = on;
+    if (id === 'aft') this.fx.visible = on;
+  }
+
+  /** Whole again (after a repair or a respawn), without a mark on the paint. */
   restoreParts(): void {
-    this.parts.wingL.visible = this.parts.wingR.visible = this.parts.tail.visible = true;
+    for (const id of PART_IDS) this.setPart(id, true);
+    this.mats.marks.clear();
+  }
+
+  mark(p: Vector3, radius: number, burn: boolean): void {
+    this.mats.marks.add(p, radius, burn);
+  }
+
+  private seat = false;
+  setSeatView(on: boolean): void {
+    this.seat = on;
+    if (this.gone.has('nose')) return;
+    this.parts.nose.visible = !on;
+  }
+
+  setLod(dist: number): void {
+    if (this.seat) dist = 0;
+    // a visibly broken jet keeps its real shape for longer
+    const limit = this.gone.size > 0 ? 4500 : this.lod.visible ? 850 : 950;
+    const far = dist > limit;
+    this.lod.visible = far;
+    this.detail.visible = !far;
   }
 
   // ---- animation -----------------------------------------------------------------------------
@@ -1261,6 +1518,7 @@ export class JetModel implements ModelHandle {
     this.sy = damp(this.sy, s.yaw, 8, dt);
     this.sb = damp(this.sb, s.airbrake, 4, dt);
     this.sf = damp(this.sf, s.gearPos, 3, dt); // landing flaps follow the gear
+    this.bay = damp(this.bay, s.bay ?? 0, 9, dt);
 
     for (const m of this.movers) {
       // Hinge axes point outward (so they mirror left/right): a given angle is trailing-edge-down on the right
@@ -1273,10 +1531,12 @@ export class JetModel implements ModelHandle {
         case 'canard': a = m.side * this.sp * 0.42; break;
         case 'rudder': a = this.sy * 0.55; break;
         case 'brake': a = -this.sb * 0.95; break;
+        case 'bay': a = m.side * this.bay * 1.75; break;
       }
       m.g.quaternion.setFromAxisAngle(m.axis, a);
     }
     for (const g of this.nozzleGroups) g.rotation.set(this.sp * 0.32, -this.sy * 0.32, 0);
+    if (this.nozzleGroups.length) for (const b of this.afterburners) b.group.rotation.set(this.sp * 0.32, -this.sy * 0.32, 0);
 
     // gear
     const gp = s.gearPos;
@@ -1287,8 +1547,8 @@ export class JetModel implements ModelHandle {
     this.nose.visible = this.mainL.visible = this.mainR.visible = gp > 0.02;
 
     // exhaust
-    const heat = 0.25 + 2.2 * s.power * s.power + 2.4 * s.ab;
-    this.mats.heat.color.setRGB(1.6 * heat, 0.5 * heat, 0.12 * heat);
+    const heat = 0.08 + 0.9 * s.power * s.power + 1.7 * s.ab;
+    this.mats.heat.color.setRGB(1.7 * heat, 0.62 * heat * (0.7 + 0.5 * s.ab), 0.2 * heat * (0.4 + s.ab));
     for (const b of this.afterburners) b.update(dt, s.power, s.ab);
   }
 
@@ -1296,10 +1556,15 @@ export class JetModel implements ModelHandle {
     for (const g of this.geoms) g.dispose();
     for (const b of this.afterburners) b.dispose();
     const m = this.mats;
-    for (const k of Object.keys(m) as (keyof JetMaterials)[]) m[k].dispose();
+    for (const k of Object.values(m)) if (k instanceof Marks) continue; else (k as Material).dispose();
   }
 }
 
+
+let lodMat: MeshStandardMaterial | null = null;
+function lodMaterial(): MeshStandardMaterial {
+  return (lodMat ??= new MeshStandardMaterial({ vertexColors: true, metalness: 0.2, roughness: 0.6 }));
+}
 
 /** Merged weapon geometry, built once per store type and shared by every copy (two draw calls per store). */
 const weaponGeoms = new Map<string, { geo: BufferGeometry; pylon: BufferGeometry }>();

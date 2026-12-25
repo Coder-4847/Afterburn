@@ -20,7 +20,7 @@ export const RAFALE: AircraftDef = {
   flight: {
     stallSpeed: 48, maxSpeed: 600, twMil: 0.62, twAb: 1.02,
     pitchRate: 0.8, rollRate: 3.6, yawRate: 0.4, gLimit: 9, aoaStall: 30,
-    gearHeight: 1.95, bellyHeight: 1, energyBleed: 0.85, thrustVectoring: 0.1,
+    gearHeight: 1.95, bellyHeight: 1, energyBleed: 0.85, thrustVectoring: 0.1, stiffness: 0.2,
   },
   ratings: { speed: 4, agility: 5, firepower: 4, durability: 3, stealth: 3 },
   hp: 105, rcs: 1.0,
@@ -53,6 +53,6 @@ export const RAFALE: AircraftDef = {
       { k: 'blister', p: [0.5, 0.58, 10.2], s: [0.08, 0.08, 0.14], mirror: true, mat: 'dark' },
     ],
     gear: { mainX: 1.35, mainZ: 0.56, noseZ: 0.18, mainR: 0.34, noseR: 0.2 },
-    colors: { body: 0xa3aab4, accent: 0x3aa0ff, dark: 0x343a42 },
+    colors: { body: 0x79828d, accent: 0x3aa0ff, dark: 0x2a2f36, camo: 0x5d666f, belly: 0x868f99, pattern: 3 },
   },
 };

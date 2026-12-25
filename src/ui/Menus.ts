@@ -451,6 +451,7 @@ export class Menus {
     el('div', 'section', p, 'Combat');
     this.select(p, 'Red drones', 'drones', [['passive', 'Passive (evade only)'], ['hostile', 'Hostile (they shoot back)']], undefined, 'Hostile drones hunt you with guns and missiles');
     this.toggle(p, 'Damage numbers', 'damageNumbers', 'Floating numbers on your hits');
+    this.toggle(p, 'Hit camera', 'hitCam', 'X-ray of what your shots broke');
 
     el('div', 'section', p, 'Audio');
     this.slider(p, 'Effects volume', 'masterVolume', 0, 1, 0.05, (v) => Math.round(v * 100) + '%');

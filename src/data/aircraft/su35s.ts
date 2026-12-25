@@ -62,6 +62,6 @@ export const SU35S: AircraftDef = {
       { k: 'blade', p: [0.5, 0.7, 7.6], s: [0.2, 0.3, 0.03], mirror: true },
     ],
     gear: { mainX: 1.75, mainZ: 0.55, noseZ: 0.18, mainR: 0.4, noseR: 0.24 },
-    colors: { body: 0x7d8794, accent: 0xff4a4a, dark: 0x30363d, camo: 0x56657a },
+    colors: { body: 0x5b6f86, accent: 0xff4a4a, dark: 0x262b33, camo: 0x2f4058, third: 0x7f93a6, belly: 0x9ab4c8, pattern: 1, scale: 4.4 },
   },
 };

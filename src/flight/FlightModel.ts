@@ -38,6 +38,10 @@ export interface FlightMods {
   gLimit: number;
   /** Landing gear destroyed: it cannot be lowered. */
   gearBroken: boolean;
+  /** Constant yaw (rad/s) from asymmetric thrust: a dead engine on one side. */
+  yawDrift: number;
+  /** 0..1 directional stability left (fins shot away). */
+  finK: number;
 }
 
 export interface SurfaceInfo {
@@ -83,6 +87,8 @@ const _stick = [0, 0, 0];
 const _vold = new Vector3();
 const ease01 = (x: number): number => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k); };
 const WORLD_UP = new Vector3(0, 1, 0);
+
+const freshMods = (): FlightMods => ({ thrust: 1, lift: 1, drag: 1, pitch: 1, roll: 1, yaw: 1, rollDrift: 0, wobble: 0, gLimit: 1, gearBroken: false, yawDrift: 0, finK: 1 });
 
 /** Why a signature move could not start (null = it started). */
 export type ManeuverRefusal = 'busy' | 'ground' | 'cooldown' | 'slow' | 'fast' | 'low' | 'damaged';
@@ -133,6 +139,17 @@ export class FlightModel {
   beta = 0;
   gLoad = 1;
   density = 1;
+  /** 0..1 airframe buffet: the shudder that warns of the stall, and of pulling hard near the limit. */
+  buffet = 0;
+  /** 0..1 pilot strain from sustained G (Standard and Realistic): at 1 the pilot is greying out and cannot pull. */
+  strain = 0;
+  /** Seconds past the stall, and the direction of a spin once it has departed (Realistic only). */
+  private stallT = 0;
+  spin = 0;
+  /** How quickly this airframe answers: big spans and long fuselages have more inertia. */
+  private readonly rollResp: number;
+  private readonly pitchResp: number;
+  private readonly bleed: number;
   stallLevel = 0;
   /** Effective 1G stall speed at the current altitude. */
   stallSpeedNow = 0;
@@ -140,7 +157,7 @@ export class FlightModel {
   /** AoA (rad) needed to hold 1G right now; the mouse-aim controller uses it as a feed-forward. */
   trimAoa = 0;
 
-  mods: FlightMods = { thrust: 1, lift: 1, drag: 1, pitch: 1, roll: 1, yaw: 1, rollDrift: 0, wobble: 0, gLimit: 1, gearBroken: false };
+  mods: FlightMods = freshMods();
   /**
    * Set for one tick when the aircraft touched down hard or off a runway but survived: how bad (1 = at the limit of a
    * normal landing, up to ~2.2 before it is a crash), and whether it was a belly landing / on rough ground.
@@ -164,7 +181,13 @@ export class FlightModel {
   maneuverStart = false;
   maneuverEnd = false;
 
-  constructor(public def: AircraftDef, public difficulty: DifficultyDef) {}
+  constructor(public def: AircraftDef, public difficulty: DifficultyDef) {
+    const m = def.model;
+    this.rollResp = FLIGHT.rollResponse * clamp(Math.pow(9.5 / m.wing.span, 1.15), 0.5, 1.1);
+    this.pitchResp = FLIGHT.pitchResponse * clamp(Math.pow(15 / m.length, 0.8), 0.68, 1.05);
+    // widen the spread between the jets that hold their energy and the ones that spend it
+    this.bleed = Math.max(0.55, 1 + (def.flight.energyBleed - 1) * 1.7);
+  }
 
   /** Why a signature move cannot be started right now (null = it can). */
   maneuverBlock(def: ManeuverDef): ManeuverRefusal | null {
@@ -215,10 +238,11 @@ export class FlightModel {
     this.grounded = false;
     this.crashed = null;
     this.gLoad = 1;
-    this.mods = { thrust: 1, lift: 1, drag: 1, pitch: 1, roll: 1, yaw: 1, rollDrift: 0, wobble: 0, gLimit: 1, gearBroken: false };
+    this.mods = freshMods();
     this.impact = null;
     this.scrape = 0;
     this.wreck = false;
+    this.buffet = this.strain = this.stallT = this.spin = 0;
     this.wobT = 0;
     this.catapult = false;
     this.catapultStart = false;
@@ -324,9 +348,12 @@ export class FlightModel {
     const share = FLIGHT.parasiticShare;
     const scale = FLIGHT.thrustScale;
     const k0 = (f.twAb * scale * share * G0) / (f.maxSpeed * f.maxSpeed);
-    const extra = FLIGHT.inducedDrag * f.energyBleed * clA * clA + 4 * this.beta * this.beta + FLIGHT.gearDrag * this.gearPos + (c.airbrake ? FLIGHT.airbrakeDrag : 0);
+    const extra = 5 * smoothstep(aStall, aStall * 2.2, Math.abs(this.aoa)) + 4 * this.beta * this.beta + FLIGHT.gearDrag * this.gearPos + (c.airbrake ? FLIGHT.airbrakeDrag : 0);
     const dragFactor = 1 + extra / (share * scale);
-    const dragAcc = k0 * rho * q2 * dragFactor * mods.drag;
+    // the price of a turn: grows with the square of the load and is steepest when slow, so a hard turn spends speed that has to be won back
+    const load = liftAcc / (9 * G0);
+    const induced = FLIGHT.inducedDrag * this.bleed * diff.energy * load * load * (260 / Math.max(90, speed));
+    const dragAcc = (k0 * rho * q2 * dragFactor + induced) * mods.drag;
 
     // thrust holds up until the jet nears its top speed, then fades to the drag share
     const xv = Math.min(1.25, speed / f.maxSpeed);
@@ -379,7 +406,9 @@ export class FlightModel {
     // authority grows with airspeed; pitch rate is also capped by the G limit at high speed
     const tv = f.thrustVectoring;
     const auth = lerp(lerp(FLIGHT.authorityMin, 0.8, tv), 1, smoothstep(vs * FLIGHT.authorityStart, vs * FLIGHT.authorityFull, speed));
-    const gAvail = f.gLimit * diff.gMul * mods.gLimit;
+    const gAvail = f.gLimit * diff.gMul * mods.gLimit * (1 - 0.45 * smoothstep(0.6, 1, this.strain));
+    // controls stiffen as the air load climbs toward top speed: quickest in the corner-speed band, heavy flat out
+    const stiff = 1 - (f.stiffness ?? 0.28) * diff.stiffness * smoothstep(0.62, 1.05, speed / f.maxSpeed);
     const vref = Math.max(speed, 50);
     const pitchPos = Math.min(f.pitchRate, (gAvail * G0) / vref);
     const pitchNeg = Math.min(f.pitchRate * FLIGHT.negPitchFraction, (FLIGHT.negGLimit * G0) / vref);
@@ -392,14 +421,34 @@ export class FlightModel {
     }
     // on the ground the nose only rotates once there is enough airspeed
     const groundPitchGate = this.grounded ? smoothstep(vs * 0.6, vs * 1.0, speed) : 1;
-    this.pitchRate = damp(this.pitchRate, pTarget * auth * mods.pitch * (c.pitch > 0 ? groundPitchGate : 1), FLIGHT.pitchResponse, dt);
-    this.rollRate = damp(this.rollRate, c.roll * f.rollRate * auth * mods.roll + mods.rollDrift, FLIGHT.rollResponse, dt);
-    this.yawRate = damp(this.yawRate, c.yaw * f.yawRate * (1 + FLIGHT.rudderYawBoost * Math.abs(c.rudder)) * auth * mods.yaw, FLIGHT.yawResponse, dt);
+    // departure (Realistic): held past the stall the jet lets go and spins; opposite rudder or letting go of the stick stops it
+    if (diff.spin && !this.grounded) {
+      const deep = this.stallLevel > 0.8 && Math.abs(this.aoa) > aStall * 1.1 && Math.abs(c.pitch) > 0.4;
+      this.stallT = deep ? this.stallT + dt : Math.max(0, this.stallT - dt * 2);
+      if (this.spin === 0 && this.stallT > 0.9) this.spin = Math.sign(this.beta || c.roll || 1);
+      if (this.spin !== 0 && (speed > vs * 1.25 || (c.yaw * this.spin < -0.3 && Math.abs(c.pitch) < 0.5))) {
+        this.spin = 0;
+        this.stallT = 0;
+      }
+    } else this.spin = 0;
+    const held = this.spin !== 0 ? 0.25 : 1;
+    const drift = smoothstep(vs * 0.5, vs * 1.4, speed);
+    this.pitchRate = damp(this.pitchRate, pTarget * auth * stiff * held * mods.pitch * (c.pitch > 0 ? groundPitchGate : 1), this.pitchResp * diff.response, dt);
+    this.rollRate = damp(this.rollRate, c.roll * f.rollRate * auth * stiff * held * mods.roll + mods.rollDrift * drift + this.spin * 1.5, this.rollResp * diff.response, dt);
+    this.yawRate = damp(this.yawRate, c.yaw * f.yawRate * (1 + FLIGHT.rudderYawBoost * Math.abs(c.rudder)) * auth * mods.yaw + mods.yawDrift * this.power + this.spin * 1.7, FLIGHT.yawResponse, dt);
+
+    // buffet: builds from about 70% of the stall angle, and with G
+    const bT = this.grounded ? 0 : Math.max(smoothstep(0.68, 1.05, Math.abs(this.aoa) / aStall) * smoothstep(vs * 0.6, vs * 1.3, speed), 0.55 * smoothstep(0.7, 1.05, Math.abs(this.gLoad) / Math.max(4, gAvail)));
+    this.buffet = damp(this.buffet, bT, 6, dt);
+    if (diff.strain > 0) {
+      const over = Math.max(0, this.gLoad - 6.5);
+      this.strain = clamp(this.strain + (over > 0 ? over * 0.055 * diff.strain : -0.22) * dt, 0, 1);
+    } else this.strain = 0;
 
     // weathervane stability: with the stick centred the nose drifts toward the velocity vector
     const stabSpeed = 0.25 + 0.75 * smoothstep(0, vs * 1.5, speed);
     const wPitch = this.pitchRate - FLIGHT.stabilityPitch * clamp(this.aoa, -0.6, 0.6) * stabSpeed * (1 - Math.min(1, Math.abs(c.pitch)));
-    const wYaw = this.yawRate + FLIGHT.stabilityYaw * clamp(this.beta, -0.6, 0.6) * stabSpeed * (1 - Math.min(1, Math.abs(c.yaw)));
+    const wYaw = this.yawRate + FLIGHT.stabilityYaw * mods.finK * clamp(this.beta, -0.6, 0.6) * stabSpeed * (1 - Math.min(1, Math.abs(c.yaw)));
 
     _w.set(wPitch, -wYaw, -this.rollRate);
     if (mods.wobble > 0) {
@@ -524,7 +573,8 @@ export class FlightModel {
   private stepWreck(dt: number, env: FlightEnv): void {
     const sp = this.vel.length();
     this.vel.y -= G0 * dt;
-    if (sp > 1) this.vel.addScaledVector(this.vel, -(0.00004 * sp) * dt);
+    // a tumbling airframe is all drag
+    if (sp > 1) this.vel.addScaledVector(this.vel, -(0.00004 + 0.00016 * Math.min(1, this.wreckSpin.length() / 3)) * sp * dt);
     this.pos.addScaledVector(this.vel, dt);
     const w = this.wreckSpin.length();
     if (w > 1e-5) {

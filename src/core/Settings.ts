@@ -44,6 +44,8 @@ export interface Settings {
   // audio / combat
   masterVolume: number;
   damageNumbers: boolean;
+  /** X-ray view of the aircraft you hit. */
+  hitCam: boolean;
   /** Training-range drones: evade only, or hunt the player. */
   drones: DroneMode;
   // sortie setup
@@ -92,6 +94,7 @@ export const DEFAULT_SETTINGS: Settings = {
   seenIntro: false,
   masterVolume: 0.7,
   damageNumbers: true,
+  hitCam: true,
   drones: 'passive',
   mapId: 'coral',
   sortie: 'training',

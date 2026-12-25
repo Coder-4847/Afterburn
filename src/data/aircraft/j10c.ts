@@ -52,6 +52,6 @@ export const J10C: AircraftDef = {
       { k: 'blister', p: [0, 0.72, 10.0], s: [0.18, 0.14, 1.1] },
     ],
     gear: { mainX: 1.2, mainZ: 0.55, noseZ: 0.19, mainR: 0.3, noseR: 0.2 },
-    colors: { body: 0x939ba6, accent: 0xffd23a, dark: 0x30363d },
+    colors: { body: 0x8495a8, accent: 0xffd23a, dark: 0x2b3138, camo: 0x4c6480, third: 0x35475c, belly: 0xa3b4c4, pattern: 2, scale: 2.4 },
   },
 };

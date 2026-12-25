@@ -61,6 +61,6 @@ export const J20: AircraftDef = {
       { k: 'box', p: [0, 0.54, 8.6], s: [0.36, 0.03, 0.8], mat: 'dark' },
     ],
     gear: { mainX: 1.7, mainZ: 0.56, noseZ: 0.18, mainR: 0.36, noseR: 0.22 },
-    colors: { body: 0x7a828c, accent: 0xffd23a, dark: 0x2c3036 },
+    colors: { body: 0x59626d, accent: 0xffd23a, dark: 0x22262c, camo: 0x3a424d, third: 0x2b323b, belly: 0x6b7580, pattern: 1, scale: 3.6 },
   },
 };
