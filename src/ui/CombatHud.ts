@@ -54,7 +54,7 @@ export interface CombatHud {
   /** Where the nearest enemy is, relative to our nose. */
   nearest: { name: string; dist: number; bearing: number; elevation: number } | null;
   /** Mission waypoints and targets. */
-  markers: { pos: Vector3; label: string; kind: 'go' | 'hit' | 'guard'; dist: number }[];
+  markers: { pos: Vector3; label: string; kind: 'go' | 'hit' | 'guard'; air?: boolean; dist: number }[];
   /** Wingmen: a name over each. */
   friends: { pos: Vector3; name: string; dist: number }[];
   /** The airframe's signature move: its name, the key that flies it and whether it can be used now. */
@@ -237,7 +237,14 @@ export class CombatHudLayer {
       c.fillText(`${f.name.toUpperCase()}  ${this.range(f.dist)}`, pt.x, pt.y - 20);
     }
     let edge = 0;
+    const taken: { x: number; y: number }[] = [];
+    const label = (t: string, x: number, y: number): void => {
+      if (taken.some((q) => Math.abs(q.x - x) < 120 && Math.abs(q.y - y) < 14)) return;
+      taken.push({ x, y });
+      c.fillText(t, x, y);
+    };
     for (const m of d.markers) {
+      if (m.air && this.project(m.pos, cam, w, h, pt)) continue; // an enemy jet in view already has its own mark
       const col = m.kind === 'hit' ? P.amber : P.blue;
       const on = this.project(m.pos, cam, w, h, pt);
       let x = pt.x;
@@ -264,7 +271,7 @@ export class CombatHudLayer {
         c.moveTo(x - 9, y - 9); c.lineTo(x + 9, y - 9); c.lineTo(x + 9, y + 1); c.quadraticCurveTo(x + 8, y + 9, x, y + 13); c.quadraticCurveTo(x - 8, y + 9, x - 9, y + 1); c.closePath();
       }
       c.stroke();
-      c.fillText(`${m.label}  ${this.range(m.dist)}`, x, y + 27);
+      label(`${m.label}  ${this.range(m.dist)}`, x, y + 27);
     }
     c.restore();
   }

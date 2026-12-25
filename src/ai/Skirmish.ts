@@ -62,7 +62,8 @@ export class Skirmish {
   }
 
   private pool(team: Team): AircraftDef[] {
-    return AIRCRAFT_LIST.filter((a) => (team === 'blue' ? a.faction === 'west' : a.faction !== 'west'));
+    // (an attack aircraft is no match for fighters, so it only appears where a mission wants it)
+    return AIRCRAFT_LIST.filter((a) => a.id !== 'a10' && (team === 'blue' ? a.faction === 'west' : a.faction !== 'west'));
   }
 
   private add(team: Team, index: number, count: number): void {

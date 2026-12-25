@@ -1,9 +1,13 @@
 import { Group, Vector3 } from 'three';
+import { clamp } from '../core/math';
 import type { DifficultyDef } from '../data/difficulty';
 import { FlightModel, makeFlightInput, type FlightInput } from '../flight/FlightModel';
 import type { AircraftDef } from './AircraftDef';
 import { tryLoadGlb } from './ModelLoader';
 import { JetModel, type ModelHandle } from './ProceduralJet';
+
+/** The Tomcat's sweep programme: spread for turning below about 600 km/h, fully back by 1300. */
+const sweepFor = (v: number): number => clamp((v - 165) / 200, 0, 1);
 
 /**
  * One aircraft in the world: flight state + visual model + the controls somebody (player or AI) is applying.
@@ -47,7 +51,7 @@ export class Aircraft {
     const c = this.controls;
     this.model.setLod?.(o.position.distanceTo(Aircraft.eye));
     this.model.update(dt, {
-      gearPos: f.gearPos, power: f.power, ab: f.abLevel,
+      gearPos: f.gearPos, power: f.power, ab: f.abLevel, sweep: sweepFor(f.vel.length()) * (1 - f.gearPos),
       pitch: c.pitch, roll: c.roll, yaw: c.yaw, airbrake: c.airbrake ? 1 : 0, bay: this.bayTimer > 0 ? 1 : 0,
     });
   }

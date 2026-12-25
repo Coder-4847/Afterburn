@@ -19,7 +19,7 @@ import type { ObstacleHit } from '../world/sites/Structures';
 
 /** The slice of the audio system Combat needs (a no-op implementation is used when audio is off). */
 export interface CombatAudio {
-  gun(pos: Vector3): void;
+  gun(pos: Vector3, caliber?: number): void;
   missileLaunch(pos: Vector3): void;
   rocket(pos: Vector3): void;
   explosion(pos: Vector3, size: number): void;
@@ -423,7 +423,7 @@ export class Combat implements FighterHooks {
     }
     // muzzle flash
     this.fire.emit(_v2.x, _v2.y, _v2.z, 0, 0, 0, 0.06, 1.4, 0.3, 3, 2.2, 1.2, 0.8);
-    this.audio.gun(_v2);
+    this.audio.gun(_v2, f.aircraft.def.gun.caliber);
   }
 
   private stationWorld(f: Fighter, i: number, out: Vector3): Vector3 {
@@ -1298,6 +1298,12 @@ export class Combat implements FighterHooks {
         if (!f.ripPart(id)) continue;
         const clone = parts[id].clone(true);
         clone.visible = true;
+        // (a swing wing hangs on a pivot of its own)
+        const hinge = parts[id].parent;
+        if (hinge) {
+          clone.position.applyQuaternion(hinge.quaternion).add(hinge.position);
+          clone.quaternion.copy(hinge.quaternion);
+        }
         clone.position.sub(centre);
         g.add(clone);
       }

@@ -10,6 +10,9 @@ import type { Attacker, SegHit, Team } from '../weapons/types';
 import type { Structure } from '../world/sites/Structures';
 import type { World } from '../world/World';
 
+/** The ships' missile under a plain name: both sides have batteries. */
+const SITE_SAM = { ...SAMS.radar, id: 'site-sam', name: 'SAM' };
+
 /** A military building as something that can be designated, tracked and scored. The building itself owns the hit points. */
 export class SiteTarget extends SimpleTarget {
   kind = 'ground' as const;
@@ -212,6 +215,9 @@ export class GroundWar {
     }
   }
 
+  /** Team fights are for the pilots: batteries then only guard their own base, and fire less often. */
+  baseOnly = false;
+
   private defend(dt: number): void {
     const g = GUNNERY[this.skill];
     const list: Fighter[] = [];
@@ -241,14 +247,14 @@ export class GroundWar {
       if (m.cool > 0) continue;
       m.cool = 1.5;
       if (!m.radar?.alive) continue;
-      const tgt = nearestHostile(list, m.muzzle, g.samRange * 0.85, m.target.team);
+      const tgt = nearestHostile(list, m.muzzle, g.samRange * (this.baseOnly ? 0.5 : 0.85), m.target.team);
       if (!tgt || tgt.pos.distanceTo(m.muzzle) < 700 || tgt.aircraft.flight.agl < SAM_FLOOR) continue;
       if (this.combat.threats(tgt).length >= 1 || !this.combat.los(m.muzzle, tgt.pos)) continue;
       _v.copy(tgt.pos).sub(m.muzzle).normalize();
       _v.y += 0.35;
-      this.combat.launchSam(m.target, m.muzzle, _v, tgt, SAMS.radar);
+      this.combat.launchSam(m.target, m.muzzle, _v, tgt, SITE_SAM);
       for (let i = 0; i < 8; i++) this.smoke.emit(m.muzzle.x, m.muzzle.y - 5, m.muzzle.z, (Math.random() - 0.5) * 22, 2, (Math.random() - 0.5) * 22, 3.5, 3, 12, 0.8, 0.76, 0.7, 0.5, 1.4);
-      m.cool = g.samCool * (1.1 + Math.random() * 0.7);
+      m.cool = g.samCool * (1.1 + Math.random() * 0.7) * (this.baseOnly ? 2 : 1);
     }
   }
 

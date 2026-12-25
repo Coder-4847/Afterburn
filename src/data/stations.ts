@@ -51,6 +51,9 @@ const C = { ir: 'pl10', radar: 'pl15', rocket: 'zs90', dumb: 'type250', guided: 
 
 const LAYOUTS: Record<string, Layout> = {
   f22: { tip: false, wing: [0.5], belly: 0, bay: 6, payload: 9, ...W },
+  f35: { tip: false, wing: [0.35, 0.65], belly: 0, bay: 4, payload: 13, ...W },
+  f14: { tip: false, wing: [0.05], belly: 4, bay: 0, payload: 15, ...W },
+  a10: { tip: false, wing: [0.14, 0.42, 0.62, 0.8], belly: 2, bay: 0, payload: 19, ...W },
   f16c: { tip: true, wing: [0.3, 0.55, 0.8], belly: 1, bay: 0, payload: 11, ...W },
   fa18e: { tip: true, wing: [0.25, 0.45, 0.65], belly: 2, bay: 0, payload: 13, ...W },
   f15c: { tip: true, wing: [0.4], belly: 4, bay: 0, payload: 12, ...W },

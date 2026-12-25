@@ -136,7 +136,9 @@ export class WeaponSystem {
   }
 
   get gun() {
-    return gunProfile(this.owner.aircraft.def.gun.caliber);
+    const g = this.owner.aircraft.def.gun;
+    const p = gunProfile(g.caliber);
+    return g.rate ? { ...p, rate: g.rate } : p;
   }
 
   /**

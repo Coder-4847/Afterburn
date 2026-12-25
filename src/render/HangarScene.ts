@@ -180,7 +180,7 @@ export class HangarScene {
       this.power = damp(this.power, abWant ? 1 : 0.35, 3, dt);
       const a = this.menu ? false : this.animate;
       this.model.update(dt, {
-        gearPos: this.gear, power: this.power, ab: this.ab,
+        gearPos: this.gear, power: this.power, ab: this.ab, sweep: this.gearDown || this.menu ? 0 : 1,
         pitch: a ? Math.sin(t * 1.25) : 0, roll: a ? Math.sin(t * 0.85 + 1) : 0, yaw: a ? Math.sin(t * 0.6) * 0.8 : 0,
         airbrake: a ? Math.max(0, Math.sin(t * 0.5)) : 0,
       });

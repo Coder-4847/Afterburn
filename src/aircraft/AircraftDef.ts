@@ -31,6 +31,8 @@ export interface FlightParams {
   thrustVectoring: number;
   /** 0..0.5: how much roll and pitch response is lost near top speed (default 0.28; fly-by-wire jets less, older ones more). */
   stiffness?: number;
+  /** No afterburner: full power is only a little more push, without the flame. */
+  dry?: boolean;
 }
 
 export interface WingSpec {
@@ -53,6 +55,8 @@ export interface WingSpec {
   lerx?: { length: number; reach: number; /** Thickness as a fraction of the wing root thickness (default 0.5). */ thick?: number };
   /** ECM / launcher pods on the wingtips. */
   pods?: boolean;
+  /** Variable sweep: the pivot (m from the centre line, m from the nose) and how far the wings swing back (rad). */
+  swing?: { x: number; z: number; max: number };
   /** Wingtip launch rails (a thin dark rail on each tip). */
   tipRail?: boolean;
 }
@@ -233,6 +237,8 @@ export interface ModelSpec {
 export interface GunSpec {
   name: string;
   caliber: number; // mm
+  /** Rounds per second, when it is not what the calibre suggests. */
+  rate?: number;
   rounds: number;
 }
 

@@ -226,6 +226,18 @@ export class Minimap {
     g.rotate(-d.heading);
     g.imageSmoothingEnabled = true;
     g.drawImage(this.base!, (-map.size / 2 - d.x) * s, (-map.size / 2 - d.z) * s, map.size * s, map.size * s);
+    for (const m of d.markers) {
+      let dx = (m.x - d.x) * s;
+      let dz = (m.z - d.z) * s;
+      // out of range: hold it on the rim, so the map always points the way
+      const k = Math.hypot(dx, dz) / (SMALL / 2 - 8);
+      if (k > 1) {
+        if (m.kind === 'guard') continue;
+        dx /= k;
+        dz /= k;
+      }
+      this.drawMarker(g, dx, dz, m.kind, 5);
+    }
     // contacts, drawn in the rotated frame; icons counter-rotate so they stay upright where it matters
     for (const c of this.visibleContacts(d)) {
       const dx = (c.x - d.x) * s;

@@ -153,7 +153,7 @@ export class Replay {
       o.position.copy(_a);
       const model = isV && !p.boom ? p.proxy.model : f.aircraft.model;
       model.setLod?.(o.position.distanceTo(cam.position));
-      model.update(dt, { gearPos: 0, power: s.power, ab: s.ab, pitch: 0, roll: 0, yaw: 0, airbrake: 0, bay: 0 });
+      model.update(dt, { gearPos: 0, power: s.power, ab: s.ab, sweep: 0.5, pitch: 0, roll: 0, yaw: 0, airbrake: 0, bay: 0 });
       if (s.gun && s.on) {
         this.gunAcc += dt;
         if (this.gunAcc > 0.02) {
@@ -203,7 +203,7 @@ export class Replay {
     _b.multiplyScalar(1 / dist);
     if (toHit > 1.1) {
       _c.crossVectors(_b, _up).normalize();
-      _a.copy(kp).addScaledVector(_b, -24).addScaledVector(_c, 7 * p.side).addScaledVector(_up, 6);
+      _a.copy(kp).addScaledVector(_b, -34).addScaledVector(_c, 8 * p.side).addScaledVector(_up, 7);
     } else {
       _c.crossVectors(_b, _up).normalize();
       const drift = 1.1 - toHit;
@@ -213,7 +213,7 @@ export class Replay {
     cam.position.copy(_a);
     cam.up.copy(_up);
     cam.lookAt(vp);
-    const fov = toHit > 1.1 ? Math.max(18, Math.min(58, 3200 / dist + 16)) : 46;
+    const fov = toHit > 1.1 ? Math.max(36, Math.min(58, 3200 / dist + 30)) : 46;
     if (Math.abs(cam.fov - fov) > 0.1) {
       cam.fov += (fov - cam.fov) * Math.min(1, dt * 6);
       cam.updateProjectionMatrix();

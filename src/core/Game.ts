@@ -1,3 +1,4 @@
+import { engineTone, type Passer } from '../audio/Engines';
 import { gunnerySkill } from '../ai/lineup';
 import { ORDERS, orderReply } from '../ai/orders';
 import type { Order } from '../ai/Pilot';
@@ -399,6 +400,7 @@ export class Game {
       for (const q of Object.values(def?.sets ?? {})) if (q.team && q.ids.includes(b.def.id) && Math.hypot(b.pos.x - q.x, b.pos.z - q.z) <= q.r) return q.team;
       return undefined;
     });
+    this.groundWar.baseOnly = mode === 'tdm' || mode === 'elimination';
     if (def) this.buildMission(def);
     if (mode === 'training') this.range.build(s.drones === 'hostile', this.world.map);
     else if (mode === 'tdm' || mode === 'elimination' || mode === 'carrier') {
@@ -1129,7 +1131,7 @@ export class Game {
   private beginReplay(victim?: Fighter, fresh?: number): boolean {
     if (!this.settings.value.replay || !this.replay.start(victim, fresh)) return false;
     const c = this.replay.caption!;
-    this.replayEl.innerHTML = '<b>REPLAY</b><span></span><i>any key skips</i>';
+    this.replayEl.innerHTML = '<b>Replay</b><span></span><i>any key skips</i>';
     this.replayEl.querySelector('span')!.textContent = `${c.killer}  ·  ${c.jet}  ·  ${c.weapon}`;
     document.body.classList.add('replay');
     this.player.model.setSeatView?.(false);
@@ -1190,7 +1192,7 @@ export class Game {
       pos: p.object.position,
       quat: p.object.quaternion,
       speedNorm: p.flight.speed / def.flight.maxSpeed,
-      ab: p.flight.abLevel,
+      ab: def.flight.dry ? 0 : p.flight.abLevel,
       g: p.flight.gLoad,
       buffet: p.flight.buffet,
       distance: cf.distance * this.settings.value.cameraDistance,
@@ -1290,7 +1292,7 @@ export class Game {
       }
       this.orderOpen = 6;
       const pads = ['D-UP', 'D-RIGHT', 'D-DOWN', 'D-LEFT'];
-      this.missionHud.showOrders(ORDERS.map((o, i) => ({ key: inp.padActive ? pads[i] : inp.codes(('weapon' + (i + 1)) as 'weapon1').map(codeLabel)[0] ?? '', label: o.label, on: this.order === o.id })), 'ORDERS');
+      this.missionHud.showOrders(ORDERS.map((o, i) => ({ key: inp.padActive ? pads[i] : inp.codes(('weapon' + (i + 1)) as 'weapon1').map(codeLabel)[0] ?? '', label: o.label, on: this.order === o.id })), 'Orders to wingmen');
       return true;
     }
     this.orderOpen -= dt;
@@ -1977,7 +1979,7 @@ export class Game {
     if (this.mission) {
       const d = this.mission.def;
       const n = d.stages.length;
-      this.missionHud.setGoals(`${d.name.toUpperCase()}   ${Math.min(this.mission.stage + 1, n)}/${n}`, this.mission.goals().map((g) => ({ ...g, text: this.input.fill(g.text), hint: this.input.fill(g.hint) })));
+      this.missionHud.setGoals(`${d.name}   ${Math.min(this.mission.stage + 1, n)}/${n}`, this.mission.goals().map((g) => ({ ...g, text: this.input.fill(g.text), hint: this.input.fill(g.hint) })));
     }
     const m = this.match;
     if (!m || this.state === 'results') {
@@ -2050,13 +2052,43 @@ export class Game {
     this.numbers = this.numbers.filter((n) => n.age < 1.1);
   }
 
-  /** Engine drone, lock tone, missile alarm and RWR chirps. */
+  private toneOf = '';
+  private gearMoving = false;
+  private wasDown = true;
+  private sink = 0;
+
+  /** Engine, other jets, gear, lock tone, missile alarm and RWR chirps. */
   private updateAudio(dt: number): void {
     const a = this.audio;
     const fg = this.fighter;
     const f = this.player.flight;
     a.setListener(this.rig.camera.position, this.rig.camera.quaternion);
-    a.setEngine(f.power, f.abLevel, f.speed / this.player.def.flight.maxSpeed, fg.state === 'alive' && fg.damage.fuel > 0);
+    const def = this.player.def;
+    if (this.toneOf !== def.id) {
+      this.toneOf = def.id;
+      a.setEngineTone(engineTone(def));
+    }
+    const up = fg.state === 'alive';
+    a.setEngine({
+      power: f.power, ab: def.flight.dry ? 0 : f.abLevel, speedNorm: f.speed / def.flight.maxSpeed, g: f.gLoad, buffet: up ? f.buffet : 0,
+      brake: this.player.controls.airbrake && !f.grounded ? 1 : 0, alive: up && fg.damage.fuel > 0, inside: this.rig.mode === 'cockpit' && !this.spectating,
+    }, dt);
+    const others: Passer[] = [];
+    for (const o of this.combat.fighters) {
+      if (o === fg || o.state === 'dead' || !o.aircraft.object.visible) continue;
+      const of = o.aircraft.flight;
+      others.push({ id: o, pos: of.pos, vel: of.vel, fwd: new Vector3(0, 0, -1).applyQuaternion(of.quat), power: of.power, ab: o.aircraft.def.flight.dry ? 0 : of.abLevel, tone: engineTone(o.aircraft.def) });
+    }
+    a.passes(others, f.vel);
+    // the undercarriage: motor while it travels, a thump when it locks, rubber when it touches
+    const moving = f.gearPos > 0.01 && f.gearPos < 0.99;
+    a.hydraulics(up && moving);
+    if (this.gearMoving && !moving && up) a.clunk();
+    this.gearMoving = moving;
+    if (f.grounded && !this.wasDown && up && f.speed > 25) a.touchdown(clamp(this.sink / 6, 0, 1));
+    this.wasDown = f.grounded;
+    this.sink = Math.max(0, -f.vel.y);
+    a.stallHorn(up && !f.grounded && !f.maneuver && f.stallLevel > 0.3, dt);
     if (fg.state !== 'alive') {
       a.lockTone('off', 0);
       return;
@@ -2270,7 +2302,7 @@ export class Game {
       agl: f.agl,
       throttle: p.controls.throttle,
       power: f.power,
-      ab: f.abLevel,
+      ab: p.def.flight.dry ? 0 : f.abLevel,
       g: f.gLoad,
       strain: f.strain,
       gMax: p.def.flight.gLimit * f.difficulty.gMul,

@@ -26,6 +26,8 @@ export interface JetState {
   roll: number;
   yaw: number;
   airbrake: number;
+  /** 0..1 wings swept back (variable-sweep aircraft). */
+  sweep?: number;
   /** 0..1 weapon bay doors open. */
   bay?: number;
 }
@@ -386,6 +388,7 @@ export class JetModel implements ModelHandle {
     this.buildGear(spec);
     this.buildGuts(spec);
     this.bake();
+    this.hingeWings(spec);
     this.lod = new Mesh(lodGeometry(def, teamColor), lodMaterial());
     this.lod.visible = false;
     this.root.add(this.lod);
@@ -430,6 +433,26 @@ export class JetModel implements ModelHandle {
       mesh.geometry.setAttribute('aRest', new BufferAttribute(rest, 3));
     });
   }
+
+  /** Variable sweep: both halves of a wing, with its flap and aileron, hang on a pivot in the glove. */
+  private hingeWings(spec: ModelSpec): void {
+    const sw = spec.wing.swing;
+    if (!sw) return;
+    for (const s of [1, -1]) {
+      const S = s > 0 ? 'R' : 'L';
+      const g = new Group();
+      g.position.set(s * sw.x, spec.wing.y, -spec.length / 2 + sw.z);
+      for (const id of [`wing${S}i`, `wing${S}o`, `flap${S}`, `ail${S}`] as PartId[]) {
+        this.parts[id].position.sub(g.position);
+        g.add(this.parts[id]);
+      }
+      this.detail.add(g);
+      const tip = this.wingtips[s > 0 ? 0 : 1];
+      this.swings.push({ g, side: s, tip, arm: tip.clone().sub(g.position) });
+    }
+  }
+  private swings: { g: Group; side: number; tip: Vector3; arm: Vector3 }[] = [];
+  private sweep = 0;
 
   /** Hand the static meshes of a build group out to the breakable parts. */
   private share(src: Group, pick: (x: number, y: number, z: number) => PartId): void {
@@ -1560,7 +1583,7 @@ export class JetModel implements ModelHandle {
       g.traverse((o) => { o.castShadow = true; });
       // hang it on whatever it is bolted to, so it leaves with that piece of wing
       const S = st.x < 0 ? 'L' : 'R';
-      const pid: PartId = st.kind === 'belly' || Math.abs(st.x) < this.cut.xRoot ? 'mid' : ((Math.abs(st.x) < this.cut.xWing ? `wing${S}i` : `wing${S}o`) as PartId);
+      const pid: PartId = st.kind === 'belly' || this.swings.length > 0 || Math.abs(st.x) < this.cut.xRoot ? 'mid' : ((Math.abs(st.x) < this.cut.xWing ? `wing${S}i` : `wing${S}o`) as PartId);
       this.parts[pid].add(g);
       return g;
     });
@@ -1636,6 +1659,14 @@ export class JetModel implements ModelHandle {
       }
       m.g.quaternion.setFromAxisAngle(m.axis, a);
     }
+    if (this.swings.length) {
+      this.sweep = damp(this.sweep, s.sweep ?? 0, 1.6, dt);
+      const a = this.sweep * this.def.model.wing.swing!.max;
+      for (const w of this.swings) {
+        w.g.rotation.y = -w.side * a;
+        w.tip.copy(w.arm).applyQuaternion(w.g.quaternion).add(w.g.position);
+      }
+    }
     for (const g of this.nozzleGroups) g.rotation.set(this.sp * 0.32, -this.sy * 0.32, 0);
     if (this.nozzleGroups.length) for (const b of this.afterburners) b.group.rotation.set(this.sp * 0.32, -this.sy * 0.32, 0);
 
@@ -1648,9 +1679,10 @@ export class JetModel implements ModelHandle {
     this.nose.visible = this.mainL.visible = this.mainR.visible = gp > 0.02;
 
     // exhaust
-    const heat = 0.08 + 0.9 * s.power * s.power + 1.7 * s.ab;
-    this.mats.heat.color.setRGB(1.7 * heat, 0.62 * heat * (0.7 + 0.5 * s.ab), 0.2 * heat * (0.4 + s.ab));
-    for (const b of this.afterburners) b.update(dt, s.power, s.ab);
+    const ab = this.def.flight.dry ? 0 : s.ab;
+    const heat = 0.08 + 0.9 * s.power * s.power + 1.7 * ab;
+    this.mats.heat.color.setRGB(1.7 * heat, 0.62 * heat * (0.7 + 0.5 * ab), 0.2 * heat * (0.4 + ab));
+    for (const b of this.afterburners) b.update(dt, s.power, ab);
   }
 
   dispose(): void {

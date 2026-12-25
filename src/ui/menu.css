@@ -251,7 +251,7 @@ body.replay .crash { opacity: 0; }
 @media (max-width: 1100px) { .hg-hint { display: none; } }
 
 /* ---- mission HUD ---- */
-.hud-goals { position: absolute; left: 16px; top: 256px; width: 262px; font-family: var(--sans); font-size: 13px; line-height: 1.35; }
+.hud-goals { position: absolute; left: 16px; top: 316px; width: 262px; font-family: var(--sans); font-size: 13px; line-height: 1.35; }
 .hud-goals .gt, .hud-orders .gt { display: block; font-family: var(--head); font-weight: 600; font-size: 17px; white-space: pre-wrap; margin-bottom: 3px; }
 .goal { display: flex; gap: 8px; padding: 5px 9px 6px; background: rgba(12, 16, 19, 0.52); margin-bottom: 2px; }
 .goal i { flex: none; width: 11px; height: 11px; margin-top: 3px; border: 1.5px solid var(--accent); }
@@ -260,7 +260,7 @@ body.replay .crash { opacity: 0; }
 .goal em { font-style: normal; font-family: var(--mono); color: var(--accent); }
 .goal.done { opacity: 0.65; }
 .goal.done i { background: var(--accent); }
-.hud-radio { position: absolute; left: 50%; bottom: 20vh; transform: translateX(-50%); width: min(520px, 60vw); display: flex; flex-direction: column; align-items: center; gap: 3px; font-family: var(--sans); font-size: 14px; line-height: 1.35; }
+.hud-radio { position: absolute; left: 50%; bottom: 3.5vh; transform: translateX(-50%); width: min(500px, 42vw); display: flex; flex-direction: column; align-items: center; gap: 3px; font-family: var(--sans); font-size: 14px; line-height: 1.35; }
 .call { padding: 4px 12px 5px; background: rgba(12, 16, 19, 0.62); opacity: 0; }
 .call b { color: var(--team-blue); margin-right: 9px; }
 .call.red b { color: var(--team-red); }

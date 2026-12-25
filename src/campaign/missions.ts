@@ -113,7 +113,7 @@ export const CAMPAIGN: MissionDef[] = [
     ],
     keep: [{ set: 'ships', min: 2, text: 'The freighters in the harbour' }],
     stages: [
-      { say: [['Tower', 'Scramble, scramble. Full throttle, {afterburner}, and pull up at two hundred and seventy.'], ['AWACS', 'Two bombers and one escort, east, eight thousand metres from the docks.']], goals: [{ kind: 'kill', flight: 'b1', text: 'Shoot down the first bombers' }] },
+      { say: [['Tower', 'Scramble, scramble. Full throttle, hold {afterburner}, and pull up at two hundred and seventy.'], ['AWACS', 'Two bombers and one escort, east, eight thousand metres from the docks.']], goals: [{ kind: 'kill', flight: 'b1', text: 'Shoot down the first bombers' }] },
       { say: [['AWACS', 'Second wave from the south-east, low over the water. Cobra is with them.'], ['Falcon', 'I will take the escort if you give the word.']], spawn: ['b2', 'e2'], goals: [{ kind: 'kill', flight: 'b2', text: 'Shoot down the second bombers' }] },
       { say: [['Tower', 'Harbour is safe. Runway is yours whenever you like.']], goals: [{ kind: 'land', text: 'Land at Blue Alpha', hint: 'Gear {gear}, under 300 km/h, then brakes {airbrake}' }] },
     ],

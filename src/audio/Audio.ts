@@ -1,5 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
 import type { CombatAudio } from '../weapons/Combat';
+import { Flybys, OwnEngine, makeStock, type EngineTone, type OwnState, type Passer } from './Engines';
 
 const _l = new Vector3();
 const _q = new Quaternion();
@@ -22,7 +23,11 @@ export class GameAudio implements CombatAudio {
   private camQuat: Quaternion | null = null;
 
   // looping voices
-  private engine: { osc: OscillatorNode; osc2: OscillatorNode; noise: AudioBufferSourceNode; gOsc: GainNode; gNoise: GainNode; filt: BiquadFilterNode } | null = null;
+  private engine: OwnEngine | null = null;
+  private flybys: Flybys | null = null;
+  private engineTone: EngineTone | null = null;
+  private motor: { osc: OscillatorNode; g: GainNode } | null = null;
+  private hornT = 0;
   private lockOsc: { osc: OscillatorNode; gain: GainNode } | null = null;
   private alertT = 0;
   private lastGun = 0;
@@ -49,7 +54,21 @@ export class GameAudio implements CombatAudio {
         this.noise = this.ctx.createBuffer(1, n, this.ctx.sampleRate);
         const d = this.noise.getChannelData(0);
         for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
-        this.startEngine();
+        const stock = makeStock(this.ctx);
+        this.engine = new OwnEngine(this.ctx, this.master, stock);
+        if (this.engineTone) this.engine.setTone(this.engineTone);
+        this.flybys = new Flybys(this.ctx, this.master, stock);
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.value = 118;
+        const soft = this.ctx.createBiquadFilter();
+        soft.type = 'lowpass';
+        soft.frequency.value = 520;
+        const mg = this.ctx.createGain();
+        mg.gain.value = 0;
+        osc.connect(soft).connect(mg).connect(this.master);
+        osc.start();
+        this.motor = { osc, g: mg };
       }
       if (this.ctx.state === 'suspended') void this.ctx.resume();
       this.applyGains();
@@ -113,8 +132,12 @@ export class GameAudio implements CombatAudio {
       _l.copy(pos).sub(this.camPos).applyQuaternion(_q.copy(this.camQuat).invert());
       pan.pan.value = Math.max(-1, Math.min(1, _l.x / (Math.hypot(_l.x, _l.z) + 30)));
     }
-    pan.connect(this.master);
-    return { out: pan, gain: g };
+    // air takes the top off anything far away
+    const air = c.createBiquadFilter();
+    air.type = 'lowpass';
+    air.frequency.value = 350 + 15000 * Math.exp(-d / 650);
+    air.connect(pan).connect(this.master);
+    return { out: air, gain: g };
   }
 
   private noiseSrc(loop = false): AudioBufferSourceNode {
@@ -175,13 +198,14 @@ export class GameAudio implements CombatAudio {
 
   // ---- combat sounds -------------------------------------------------------------------------
 
-  gun(pos: Vector3): void {
+  gun(pos: Vector3, caliber = 20): void {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     if (now - this.lastGun < 0.045) return; // the cannon fires every tick: voice-limit it
     this.lastGun = now;
-    this.burst(pos, { dur: 0.09, gain: 0.5, f0: 3800, f1: 500, type: 'lowpass', ref: 250 });
-    this.tone(pos, { f0: 150, f1: 55, dur: 0.1, gain: 0.55, type: 'triangle', ref: 250 });
+    const big = Math.max(0, Math.min(1, (caliber - 20) / 10));
+    this.burst(pos, { dur: 0.09 + 0.05 * big, gain: 0.5 + 0.15 * big, f0: 3800 - 1500 * big, f1: 500 - 220 * big, type: 'lowpass', ref: 250 + 200 * big });
+    this.tone(pos, { f0: 150 - 45 * big, f1: 55 - 15 * big, dur: 0.1 + 0.04 * big, gain: 0.55 + 0.25 * big, type: 'triangle', ref: 250 + 200 * big });
   }
 
   missileLaunch(pos: Vector3): void {
@@ -195,7 +219,11 @@ export class GameAudio implements CombatAudio {
 
   explosion(pos: Vector3, size: number): void {
     const s = Math.min(1, size / 24);
-    const delay = Math.min(1.8, pos.distanceTo(this.camPos) / 700); // the speed of sound, softened
+    const d = pos.distanceTo(this.camPos);
+    const delay = Math.min(3.2, d / 480); // the speed of sound, a little kind
+    // close by: a sharp crack first; far off: a long rolling tail
+    if (d < 700) this.burst(pos, { dur: 0.08, gain: 0.7, f0: 7000, f1: 2500, type: 'highpass', delay, ref: 300 });
+    this.burst(pos, { dur: 1.6 + s * 2.2, gain: 0.32 + s * 0.4, f0: 320, f1: 45, delay: delay + 0.12, ref: 1500 + s * 1500 });
     this.burst(pos, { dur: 0.5 + s * 1.4, gain: 0.8 + s * 0.5, f0: 1800 + s * 800, f1: 90, delay, ref: 900 + s * 900 });
     this.tone(pos, { f0: 90, f1: 28, dur: 0.6 + s * 0.9, gain: 0.9, type: 'sine', delay, ref: 900 + s * 900 });
   }
@@ -289,45 +317,55 @@ export class GameAudio implements CombatAudio {
     }
   }
 
-  /** Engine drone, continuously driven by throttle / afterburner / speed. */
-  private startEngine(): void {
-    const c = this.ctx!;
-    const osc = c.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.value = 60;
-    const osc2 = c.createOscillator();
-    osc2.type = 'square';
-    osc2.frequency.value = 31;
-    const noise = this.noiseSrc(true);
-    const filt = c.createBiquadFilter();
-    filt.type = 'lowpass';
-    filt.frequency.value = 500;
-    const gOsc = c.createGain();
-    gOsc.gain.value = 0;
-    const gNoise = c.createGain();
-    gNoise.gain.value = 0;
-    osc.connect(gOsc);
-    osc2.connect(gOsc);
-    noise.connect(gNoise);
-    gOsc.connect(filt);
-    gNoise.connect(filt);
-    filt.connect(this.master!);
-    osc.start();
-    osc2.start();
-    noise.start();
-    this.engine = { osc, osc2, noise, gOsc, gNoise, filt };
+  /** Which engines you are sitting in front of. */
+  setEngineTone(t: EngineTone): void {
+    this.engineTone = t;
+    this.engine?.setTone(t);
   }
 
-  setEngine(power: number, ab: number, speedNorm: number, alive: boolean): void {
-    const c = this.ctx;
-    const e = this.engine;
-    if (!c || !e) return;
-    const t = c.currentTime;
-    const a = alive ? 1 : 0;
-    e.osc.frequency.setTargetAtTime(48 + power * 70 + ab * 20, t, 0.1);
-    e.osc2.frequency.setTargetAtTime(24 + power * 36, t, 0.1);
-    e.filt.frequency.setTargetAtTime(260 + power * 900 + ab * 1500 + speedNorm * 700, t, 0.1);
-    e.gOsc.gain.setTargetAtTime((0.05 + power * 0.06) * a, t, 0.1);
-    e.gNoise.gain.setTargetAtTime((0.04 + power * 0.1 + ab * 0.2 + speedNorm * 0.12) * a, t, 0.1);
+  setEngine(s: OwnState, dt: number): void {
+    this.engine?.update(s, dt);
+  }
+
+  /** The other jets nearby. */
+  passes(list: Passer[], earVel: Vector3): void {
+    if (!this.camQuat || !this.flybys) return;
+    this.flybys.update(list, this.camPos, earVel, _l.set(1, 0, 0).applyQuaternion(this.camQuat));
+  }
+
+  /** Hydraulics: the gear (or flaps) on the move. */
+  hydraulics(moving: boolean): void {
+    if (this.ctx && this.motor) this.motor.g.gain.setTargetAtTime(moving ? 0.05 : 0, this.ctx.currentTime, 0.06);
+  }
+
+  /** The legs locking down, or the doors closing. */
+  clunk(): void {
+    this.thud(95, 38, 0.16, 0.5);
+    this.burst(null, { dur: 0.09, gain: 0.22, f0: 900, f1: 180 });
+  }
+
+  /** Tyres meeting concrete. */
+  touchdown(hard: number): void {
+    this.burst(null, { dur: 0.32, gain: 0.25 + 0.3 * hard, f0: 2400, f1: 900, type: 'bandpass', q: 2.4 });
+    this.thud(70, 30, 0.22, 0.35 + 0.4 * hard);
+  }
+
+  /** Stall warning: a hurried two-tone horn. */
+  stallHorn(on: boolean, dt: number): void {
+    this.hornT -= dt;
+    if (!on || !this.ctx || this.hornT > 0) return;
+    this.hornT = 0.26;
+    this.tone(null, { f0: 410, f1: 410, dur: 0.11, gain: 0.1, type: 'square' });
+    this.tone(null, { f0: 520, f1: 520, dur: 0.11, gain: 0.1, type: 'square', delay: 0.13 });
+  }
+
+  private thud(f0: number, f1: number, dur: number, gain: number): void {
+    this.tone(null, { f0, f1, dur, gain });
+  }
+
+  /** Leaving the cockpit: nothing outside should keep playing. */
+  quiet(): void {
+    this.flybys?.silence();
+    this.hydraulics(false);
   }
 }

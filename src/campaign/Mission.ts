@@ -11,6 +11,8 @@ export interface Marker {
   label: string;
   /** go = fly here, hit = destroy, guard = keep alive. */
   kind: 'go' | 'hit' | 'guard';
+  /** An aircraft, which has a mark of its own on the HUD. */
+  air?: boolean;
 }
 
 export interface GoalView {
@@ -212,7 +214,7 @@ export class Mission {
         if (s) out.push({ pos: v.set(s.x, s.y + 20, s.z), label: s.name.toUpperCase(), kind: 'go' });
       }
     }
-    for (const t of this.targets().slice(0, 6)) out.push({ pos: t.pos, label: t.name.toUpperCase(), kind: 'hit' });
+    for (const t of this.targets().slice(0, 6)) out.push({ pos: t.pos, label: t.name.toUpperCase(), kind: 'hit', air: t.kind === 'air' });
     for (const k of this.def.keep ?? []) {
       if (k.flight) for (const f of this.flightLeft(k.flight)) out.push({ pos: f.pos, label: f.name.toUpperCase(), kind: 'guard' });
       else {
