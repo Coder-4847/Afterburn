@@ -1,5 +1,5 @@
 import {
-  BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, Group, IcosahedronGeometry, InstancedBufferAttribute,
+  BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, Group, IcosahedronGeometry, InstancedBufferAttribute, OctahedronGeometry,
   InstancedMesh, Matrix4, MeshLambertMaterial, Quaternion, Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -134,6 +134,11 @@ function clump(g: BufferGeometry, n: number, spread: number, rnd: Rnd): BufferGe
   return mergeGeometries(l, false)!;
 }
 
+/** A crown seen from afar: eight faces. */
+function crown(hex: number, rnd: Rnd): BufferGeometry {
+  return tint(rough(new OctahedronGeometry(0.4, 0), 0.3, rnd).rotateY(rnd()).scale(1, 0.95, 1).translate(0, 0.56, 0), hex, 0.45, 0.2, 0.9);
+}
+
 interface Species {
   near: BufferGeometry;
   far: BufferGeometry;
@@ -159,12 +164,12 @@ function speciesFor(def: FloraDef, seed: number): Species[] {
       { near: boulder(1, 0xa8734c, r), far: boulder(0, 0xa06c48, r), size: [2.5, 11], share: 0.22, open: 0.09, hue: 0.1 },
     ];
     case 'temperate': return [
-      { near: clump(broadleaf(3, 0, 0x47682f, r), 4, 0.85, r), far: clump(broadleaf(1, 0, 0x44632f, r), 4, 0.9, r), size: [9, 17], share: 0.66, open: 0.07, hue: 0.2 },
+      { near: clump(broadleaf(3, 0, 0x47682f, r), 4, 0.85, r), far: clump(crown(0x44632f, r), 5, 0.9, r), size: [9, 17], share: 0.66, open: 0.07, hue: 0.2 },
       { near: clump(pine(3, 5, 0x33502f, false, r), 4, 0.8, r), far: clump(pine(1, 4, 0x33502f, false, r), 5, 0.85, r), size: [12, 20], share: 0.3, open: 0.02, hue: 0.14 },
       { near: scrub(0x5c6e3a, r), far: scrub(0x5c6e3a, r), size: [1.8, 3.4], share: 0.04, open: 0.06, hue: 0.2 },
     ];
     default: return [
-      { near: clump(broadleaf(3, 0, 0x35622a, r), 4, 0.85, r), far: clump(broadleaf(1, 0, 0x325c28, r), 4, 0.9, r), size: [10, 21], share: 0.7, open: 0.03, hue: 0.2 },
+      { near: clump(broadleaf(3, 0, 0x35622a, r), 4, 0.85, r), far: clump(crown(0x325c28, r), 5, 0.9, r), size: [10, 21], share: 0.7, open: 0.03, hue: 0.2 },
       { near: palm(9, 3, r), far: palm(5, 1, r), size: [9, 17], share: 0.26, open: 0.14, hue: 0.12 },
       { near: boulder(1, 0x6f6a62, r), far: boulder(0, 0x6a665f, r), size: [1.5, 5], share: 0.04, open: 0.03, hue: 0.08 },
     ];
@@ -286,7 +291,7 @@ export class Vegetation {
         if (luck > Math.max(w, sp.open)) continue;
         const y = hm.sample(x, z);
         if (y < this.map.seaLevel + 2.2 || y > fl.treeLine * 1.15) continue;
-        if (w < 0.05 && (hm.built(x, z) > 0.05 || hm.slope(x, z) > fl.maxSlope + 0.1)) continue;
+        if (w < 0.05 && (hm.built(x, z) > 0.05 || hm.roadDistance(x, z) < 6 || hm.slope(x, z) > fl.maxSlope + 0.1)) continue;
         _m.compose(_p.set(x, y - 0.25, z), _q.setFromAxisAngle(_e, turn), _s.set(size * (0.85 + 0.3 * c1 * 0.5), size, size * (0.85 + 0.3 * c2 * 0.5)));
         _m.toArray(arr, n * 16);
         // lean the footprint, not the trunks: every tree of a clump stands on the slope

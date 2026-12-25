@@ -1,6 +1,6 @@
 import { Vector3 } from 'three';
 import type { AirstripDef } from '../data/maps/types';
-import type { SurfaceInfo } from '../flight/FlightModel';
+import type { FlightEnv, SurfaceInfo } from '../flight/FlightModel';
 import { GRAVITY } from '../data/weapons';
 import { WORLD_BOUNDARY } from '../data/tuning';
 import { DEG, clamp } from '../core/math';
@@ -414,6 +414,12 @@ export class PilotBrain implements Brain {
     return best;
   }
 
+  /** Ground or rooftop, whichever is higher. */
+  private floorAt(x: number, z: number): number {
+    const env = this.combat.env as FlightEnv;
+    return Math.max(env.surfaceAt(x, z, _surf).height, env.ceiling?.(x, z) ?? -1e9);
+  }
+
   /** Straight ahead, does a modest climb clear every ridge within a few seconds? */
   private rampClear(f: Fighter): boolean {
     const fl = f.aircraft.flight;
@@ -424,7 +430,7 @@ export class PilotBrain implements Brain {
     const reach = clamp(fl.speed * 7, 1500, 4200);
     for (let k = 1; k <= 8; k++) {
       const d = (reach * k) / 8;
-      const h = this.combat.env.surfaceAt(f.pos.x + _f.x * d, f.pos.z + _f.z * d, _surf).height;
+      const h = this.floorAt(f.pos.x + _f.x * d, f.pos.z + _f.z * d);
       if (f.pos.y + d * 0.3 - h < 250) return false;
     }
     return true;
@@ -450,7 +456,7 @@ export class PilotBrain implements Brain {
       let clear = 1e9;
       for (let k = 1; k <= 7; k++) {
         const d = (reach * k) / 7;
-        const h = this.combat.env.surfaceAt(f.pos.x + _p.x * d, f.pos.z + _p.z * d, _surf).height;
+        const h = this.floorAt(f.pos.x + _p.x * d, f.pos.z + _p.z * d);
         // a jet that needs to clear this point must climb: count the shortfall against how far away it is
         clear = Math.min(clear, f.pos.y + d * 0.3 - h);
       }

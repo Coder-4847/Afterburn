@@ -1,41 +1,18 @@
 import { Vector3 } from 'three';
 import type { AiSkillId } from '../core/Settings';
-import { GRAVITY, SAMS } from '../data/weapons';
+import { SAMS } from '../data/weapons';
 import type { MapDef } from '../data/maps/types';
 import type { Deck, World } from '../world/World';
 import type { Combat } from '../weapons/Combat';
 import type { Fighter } from '../weapons/Fighter';
+import { aimedRound, GUNNERY, nearestHostile, type Gunnery } from '../weapons/gunnery';
 import type { Team } from '../weapons/types';
 import { palette } from '../ui/palette';
 import { Ship } from './Ship';
 import { SHIP_MOUNTS } from './ShipModel';
 
-interface Gunnery {
-  /** Rad of random error on a round (grows with range). */
-  spread: number;
-  /** Damage of one round against an aircraft before the difficulty scale. */
-  damage: number;
-  /** Seconds between bursts. */
-  gunCool: number;
-  /** Seconds between missiles per launcher. */
-  samCool: number;
-  samRange: number;
-  gunRange: number;
-}
-
-/** How dangerous the fleet's defences are, by AI skill. Tuned so a competent pilot can run in, bomb and leave. */
-const GUNNERY: Record<AiSkillId, Gunnery> = {
-  rookie: { spread: 0.03, damage: 3.2, gunCool: 3.4, samCool: 36, samRange: 4800, gunRange: 1900 },
-  regular: { spread: 0.022, damage: 4, gunCool: 2.4, samCool: 26, samRange: 5600, gunRange: 2200 },
-  ace: { spread: 0.015, damage: 5, gunCool: 1.7, samCool: 17, samRange: 6400, gunRange: 2500 },
-  veteran: { spread: 0.011, damage: 5.6, gunCool: 1.35, samCool: 13, samRange: 7000, gunRange: 2700 },
-  elite: { spread: 0.008, damage: 6.2, gunCool: 1.05, samCool: 10, samRange: 7600, gunRange: 2900 },
-};
-
 const _p = new Vector3();
 const _v = new Vector3();
-const _w = new Vector3();
-const _t = new Vector3();
 
 /**
  * Each team's carrier group: one anchored carrier (a flight deck pilots can take off from and land on), and destroyers and
@@ -241,17 +218,17 @@ export class Fleet {
       const [lx, ly, lz] = mounts.gun[i];
       s.toWorld(lx, ly, lz, _p);
       if (bursts[i] > 0) {
-        const tgt = this.nearest(targets, _p, g.gunRange, s.team);
+        const tgt = nearestHostile(targets, _p, g.gunRange, s.team);
         if (!tgt) {
           bursts[i] = 0;
           continue;
         }
         if (Math.round(s.clock * 60) % 2 === 0) {
           bursts[i]--;
-          this.shoot(s, _p, tgt, g, aims[i]);
+          aimedRound(this.combat, s, _p, tgt, g, aims[i]);
         }
       } else if (s.gunCool[i] <= 0) {
-        const tgt = this.nearest(targets, _p, g.gunRange, s.team);
+        const tgt = nearestHostile(targets, _p, g.gunRange, s.team);
         if (tgt && tgt.pos.y > this.map.seaLevel + 25) {
           bursts[i] = 14 + Math.floor(Math.random() * 8);
           // a persistent aiming error for the whole burst: the rounds walk across, not through, the target
@@ -267,7 +244,7 @@ export class Fleet {
       if (s.samCool[i] > 0) continue;
       const [lx, ly, lz] = mounts.sam[i];
       s.toWorld(lx, ly, lz, _p);
-      const tgt = this.nearest(targets, _p, g.samRange, s.team);
+      const tgt = nearestHostile(targets, _p, g.samRange, s.team);
       if (!tgt || tgt.pos.distanceTo(_p) < 700 || tgt.aircraft.flight.agl < 60) {
         s.samCool[i] = 1.5;
         continue;
@@ -283,39 +260,6 @@ export class Fleet {
       this.combat.launchSam(s, _p, _v, tgt, radar ? SAMS.radar : SAMS.ir);
       s.samCool[i] = g.samCool * (0.8 + Math.random() * 0.5) * (s.shipKind === 'submarine' ? 1.25 : 1);
     }
-  }
-
-  private nearest(list: Fighter[], from: Vector3, range: number, friendly: Team): Fighter | null {
-    let best: Fighter | null = null;
-    let bd = range * range;
-    for (const f of list) {
-      if (f.team === friendly) continue;
-      const d = f.pos.distanceToSquared(from);
-      if (d < bd) {
-        bd = d;
-        best = f;
-      }
-    }
-    return best;
-  }
-
-  /** One round toward where the aircraft will be, with the burst's aiming error and a little scatter. */
-  private shoot(s: Ship, from: Vector3, tgt: Fighter, g: Gunnery, bias: Vector3): void {
-    const fl = tgt.aircraft.flight;
-    const mv = 900;
-    // time of flight and lead (no drop compensation needed at these ranges beyond a nudge)
-    _t.copy(tgt.pos).sub(from);
-    const dist = _t.length();
-    const t = dist / mv;
-    _w.copy(tgt.pos).addScaledVector(fl.vel, t);
-    _w.y += 0.5 * GRAVITY * t * t;
-    _w.sub(from).normalize();
-    const err = g.spread * (0.6 + dist / 1800);
-    _w.x += bias.x + (Math.random() - 0.5) * err;
-    _w.y += bias.y + (Math.random() - 0.5) * err;
-    _w.z += bias.z + (Math.random() - 0.5) * err;
-    _w.normalize().multiplyScalar(mv);
-    this.combat.fireRound(s, from, _w, g.damage);
   }
 
   clear(): void {

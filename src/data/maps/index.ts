@@ -2,6 +2,7 @@ import type { MapDef } from './types';
 import { COBALT } from './cobalt';
 import { CORAL } from './coral';
 import { FROSTLINE } from './frostline';
+import { MERIDIAN } from './meridian';
 import { SANDSTORM } from './sandstorm';
 
 /**
@@ -22,7 +23,7 @@ function scaled(def: MapDef, s = WORLD_SCALE): MapDef {
   };
 }
 
-export const MAP_LIST: MapDef[] = [scaled(CORAL), scaled(SANDSTORM), scaled(FROSTLINE, 1.25), scaled(COBALT)];
+export const MAP_LIST: MapDef[] = [scaled(CORAL), scaled(SANDSTORM), scaled(FROSTLINE, 1.25), scaled(MERIDIAN), scaled(COBALT)];
 
 export const MAPS: Record<string, MapDef> = Object.fromEntries(MAP_LIST.map((m) => [m.id, m]));
 

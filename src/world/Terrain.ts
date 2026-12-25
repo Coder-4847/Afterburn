@@ -222,6 +222,13 @@ vec3 gTerrainNormal; float gTRough;`,
   // yards, tracks and hard standing
   vec3 yard = mix(uColSoil, vec3(0.30, 0.295, 0.28), 0.62) * (0.72 + 0.3 * nC.r + 0.28 * nD.r);
   col = mix(col, yard, smoothstep(0.15, 0.75, cov.b + (nD.r - 0.5) * 0.3));
+  // roads: the cover map holds the distance to the edge, so the edge stays sharp
+  float rdE = 48.0 - cov.a * 64.0;
+  float rdW = max(fwidth(rdE), 0.35);
+  float rdOn = (1.0 - smoothstep(-rdW, rdW, rdE)) * step(0.02, cov.a);
+  float rdSh = (1.0 - smoothstep(0.0, 3.5 + rdW, rdE)) * step(0.02, cov.a);
+  col = mix(col, uColSoil * 0.9, rdSh * 0.55 * (0.6 + 0.8 * nD.a));
+  col = mix(col, vec3(0.085, 0.087, 0.09) * (0.85 + 0.3 * nD.r), rdOn);
   col = mix(col, uColSnow * (0.86 + 0.16 * nC.r), snowW);
   col = mix(col, uColSeabed * (0.8 + 0.3 * nC.r), under);
   float sh = texture2D(uCloudSh, (vTWorld.xz + uCloudOff) * uCloudK).r * uCloudS;

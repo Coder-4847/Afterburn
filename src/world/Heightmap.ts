@@ -12,12 +12,16 @@ export interface TerrainTextures {
   height: DataTexture;
   /** RG8: world normal xz components, encoded 0..1. */
   normal: DataTexture;
-  /** RGBA8: woodland, water-worn ground, built-up ground, spare. */
+  /** RGBA8: woodland, water-worn ground, built-up ground, distance to the nearest road. */
   cover: DataTexture;
   /** uv = (worldXZ + size/2) / size * scale + offset  (aligns texel centres with grid vertices) */
   uvScale: number;
   uvOffset: number;
 }
+
+/** Range of the road distance field in the cover map (m outside and inside the edge). */
+const ROAD_REACH = 48;
+const ROAD_IN = 16;
 
 /**
  * Regular height grid. Vertex (i, j) sits at world x = -half + i*cell, z = -half + j*cell.
@@ -129,6 +133,38 @@ export class Heightmap {
       const a = clamp((r + this.cell * 0.7 - d) / (this.cell * 1.4), 0, 1) * amount * 255;
       if (a > this.cover[k + 2]) this.cover[k + 2] = a;
     }
+  }
+
+  /** Lay a road: the cover map stores the distance to its edge, so it draws sharp at any range without any geometry. */
+  road(pts: [number, number][], width: number): void {
+    const { cell, half, res, cover } = this;
+    const reach = ROAD_REACH + width / 2;
+    for (let s = 0; s < pts.length - 1; s++) {
+      const [ax, az] = pts[s];
+      const [bx, bz] = pts[s + 1];
+      const dx = bx - ax;
+      const dz = bz - az;
+      const l2 = dx * dx + dz * dz || 1;
+      const c = (v: number): number => Math.max(0, Math.min(res - 1, Math.round((v + half) / cell)));
+      for (let j = c(Math.min(az, bz) - reach); j <= c(Math.max(az, bz) + reach); j++) for (let i = c(Math.min(ax, bx) - reach); i <= c(Math.max(ax, bx) + reach); i++) {
+        const x = -half + i * cell;
+        const z = -half + j * cell;
+        const t = clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1);
+        const e = Math.hypot(x - ax - dx * t, z - az - dz * t) - width / 2;
+        const v = clamp((ROAD_REACH - e) / (ROAD_REACH + ROAD_IN), 0, 1) * 255;
+        const k = (j * res + i) * 4;
+        if (v > cover[k + 3]) cover[k + 3] = v;
+        if (e < 14) cover[k] = 0;
+      }
+    }
+  }
+
+  /** Metres to the edge of the nearest road (capped). */
+  roadDistance(x: number, z: number): number {
+    const i = Math.round((x + this.half) / this.cell);
+    const j = Math.round((z + this.half) / this.cell);
+    if (i < 0 || j < 0 || i >= this.res || j >= this.res) return ROAD_REACH;
+    return ROAD_REACH - (this.cover[(j * this.res + i) * 4 + 3] / 255) * (ROAD_REACH + ROAD_IN);
   }
 
   /** Woodland density 0..1 at a world point (nearest vertex). */

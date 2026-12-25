@@ -15,6 +15,7 @@ import type { Fighter, FighterHooks } from './Fighter';
 import { AirDummy, SimpleTarget } from './Targets';
 import type { Attacker, CombatEvent, SegHit, Target, Team } from './types';
 import { GROUPS } from './WeaponSystem';
+import type { ObstacleHit } from '../world/sites/Structures';
 
 /** The slice of the audio system Combat needs (a no-op implementation is used when audio is off). */
 export interface CombatAudio {
@@ -31,6 +32,10 @@ export const NULL_AUDIO: CombatAudio = { gun() {}, missileLaunch() {}, rocket() 
 
 export interface Env {
   surfaceAt(x: number, z: number, out: SurfaceInfo): SurfaceInfo;
+  /** First building between two points, and what to do to it. Absent in bare simulations. */
+  obstacle?(a: Vector3, b: Vector3, out: ObstacleHit): boolean;
+  strike?(index: number, damage: number, point: Vector3, who: Attacker | null, weapon: string): void;
+  blastSites?(point: Vector3, radius: number, warhead: number, who: Attacker | null, weapon: string): void;
 }
 
 // ---- scratch ------------------------------------------------------------------------------------
@@ -41,6 +46,7 @@ const _v4 = new Vector3();
 const _v5 = new Vector3();
 const _q = new Quaternion();
 const _hit: SegHit = { t: 0, point: new Vector3(), moduleId: '' };
+const _ob: ObstacleHit = { t: 0, index: 0, point: new Vector3() };
 const _surf: SurfaceInfo = { height: 0, onRunway: false, onApron: false };
 const UP = new Vector3(0, 1, 0);
 const FWD = new Vector3(0, 0, -1);
@@ -125,6 +131,8 @@ export class Combat implements FighterHooks {
   readonly fighters: Fighter[] = [];
   readonly ground: (SimpleTarget & { mesh: Group })[] = [];
   readonly dummies: AirDummy[] = [];
+  /** Military buildings: can be designated for rockets and bombs, but hits on them come from their walls (see Structures). */
+  sites: SimpleTarget[] = [];
   readonly events = new Emitter<CombatEvent>();
   audio: CombatAudio = NULL_AUDIO;
   clock = 0;
@@ -265,7 +273,9 @@ export class Combat implements FighterHooks {
 
   private candidates(f: Fighter): Target[] {
     const ground = f.weapons.group >= 2;
-    return this.targets(f.team).filter((t) => (t.kind === 'ground') === ground && t.pos.distanceToSquared(f.pos) < 22000 * 22000);
+    const all = this.targets(f.team);
+    if (ground) for (const s of this.sites) if (s.alive && s.team !== f.team) all.push(s);
+    return all.filter((t) => (t.kind === 'ground') === ground && t.pos.distanceToSquared(f.pos) < 22000 * 22000);
   }
 
   /** Tab: next target by distance in front of us. */
@@ -645,6 +655,12 @@ export class Combat implements FighterHooks {
           _v3.copy(_hit.point);
         }
       }
+      if (this.env.obstacle?.(_v1, _v2, _ob) && _ob.t < best) {
+        this.env.strike!(_ob.index, this.bDmg[i], _ob.point, owner, 'Cannon');
+        this.fire.emit(_ob.point.x, _ob.point.y, _ob.point.z, 0, 2, 0, 0.14, 0.9, 0.2, 3, 2, 0.9, 0.8, 1.5);
+        this.bAge[i] = 99;
+        continue;
+      }
       if (hitT) {
         _hit.point.copy(_v3);
         // segmentHit left its module id in _hit for the *last* tested target; re-run on the winner
@@ -721,6 +737,10 @@ export class Combat implements FighterHooks {
           break;
         }
       }
+      if (!hit && this.env.obstacle?.(r.prev, r.pos, _ob)) {
+        this.detonate(_ob.point, r.def.blastRadius, r.def.warhead, r.owner, r.def.name, 9);
+        hit = true;
+      }
       if (!hit) {
         const g = this.env.surfaceAt(r.pos.x, r.pos.z, _surf).height;
         if (r.pos.y < g) {
@@ -756,6 +776,10 @@ export class Combat implements FighterHooks {
           hit = true;
           break;
         }
+      }
+      if (!hit && this.env.obstacle?.(b.prev, b.pos, _ob)) {
+        this.detonate(_ob.point, b.def.blastRadius, b.def.warhead, b.owner, b.def.name, 24);
+        hit = true;
       }
       if (!hit) {
         const g = this.env.surfaceAt(b.pos.x, b.pos.z, _surf).height;
@@ -929,6 +953,10 @@ export class Combat implements FighterHooks {
           break;
         }
       }
+      if (!boom && m.age > 0.3 && this.env.obstacle?.(m.prev, m.pos, _ob)) {
+        this.detonate(_ob.point, def.blastRadius, def.warhead * 0.6, m.owner, def.name, def.blastRadius * 0.8);
+        boom = true;
+      }
       if (!boom) {
         const g = this.env.surfaceAt(m.pos.x, m.pos.z, _surf).height;
         if (m.pos.y < g + 0.5) {
@@ -1016,6 +1044,7 @@ export class Combat implements FighterHooks {
     }
     this.audio.explosion(point, size);
     this.events.emit({ type: 'explosion', point: point.clone(), size });
+    this.env.blastSites?.(point, radius, warhead, owner, weapon);
     const list = this.targets();
     for (const t of list) {
       if (owner && t.team === owner.team && t !== owner) continue; // friendly fire off
@@ -1147,7 +1176,11 @@ export class Combat implements FighterHooks {
     const fl = f.aircraft.flight;
     // out of the fight first: otherwise its own explosion would "destroy" it a second time (a second kill, a second life lost)
     f.state = 'dead';
-    if (!silent) this.detonate(fl.pos, 24, 90, f.lastHit?.who ?? null, 'wreck', 28);
+    if (!silent) {
+      this.detonate(fl.pos, 24, 90, f.lastHit?.who ?? null, 'wreck', 28);
+      // fifteen tonnes of aircraft and fuel arriving through the roof
+      this.env.blastSites?.(fl.pos, 24, 160, null, 'Crash');
+    }
     for (const part of ['wingLi', 'wingRi', 'aft', 'nose'] as const) {
       if (f.damage.get(part).gone || Math.random() < 0.15) continue;
       const ids = subtree(part).filter((id) => f.damage.has(id) && !f.damage.get(id).gone);
@@ -1282,6 +1315,14 @@ export class Combat implements FighterHooks {
       }
     }
     this.debris = this.debris.filter((d) => d.age < 999);
+  }
+
+  /** A military building went down: credited in its own column, not as an aircraft shot down. */
+  siteKilled(t: SimpleTarget, killer: Attacker | null, weapon: string): void {
+    const kf = killer ? this.byId.get(killer.id) : undefined;
+    if (kf) kf.stats.ground = (kf.stats.ground ?? 0) + 1;
+    for (const f of this.fighters) if (f.weapons.target === t) f.weapons.target = null;
+    this.events.emit({ type: 'kill', killer, victim: t, weapon, assists: [] });
   }
 
   private simpleKilled(t: SimpleTarget, killer: Attacker | null, weapon: string): void {

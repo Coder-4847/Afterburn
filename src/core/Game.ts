@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import { TrainingRange } from '../ai/Range';
 import { Skirmish } from '../ai/Skirmish';
+import { GroundWar } from '../ground/GroundWar';
 import { Fleet } from '../naval/Fleet';
 import { Aircraft } from '../aircraft/Aircraft';
 import { GameAudio } from '../audio/Audio';
@@ -91,6 +92,7 @@ export class Game {
   private range!: TrainingRange;
   private skirmish: Skirmish | null = null;
   private fleet: Fleet | null = null;
+  private groundWar: GroundWar | null = null;
   private match: Match | null = null;
   private music = new Music(this.audio);
   private scoreboard!: ScoreboardOverlay;
@@ -269,6 +271,8 @@ export class Game {
     this.skirmish = null;
     this.fleet?.clear();
     this.fleet = null;
+    this.groundWar?.clear();
+    this.groundWar = null;
     for (const f of [...this.combat.fighters]) f.aircraft.dispose();
     this.player?.dispose();
     this.combat.dispose();
@@ -314,6 +318,7 @@ export class Game {
       }
     }
     this.mode = mode;
+    this.groundWar = new GroundWar(this.combat, this.world, s.aiSkill, mode !== 'training' || s.drones === 'hostile', this.smoke, this.fire);
     if (mode === 'training') this.range.build(s.drones === 'hostile', this.world.map);
     else if (mode === 'tdm' || mode === 'elimination' || mode === 'carrier') {
       this.skirmish = new Skirmish(this.combat, this.world.scene, this.smoke, this.world.map, s.aiSkill);
@@ -404,7 +409,10 @@ export class Game {
       case 'showFps': this.fpsEl.style.display = s.showFps ? '' : 'none'; break;
       case 'masterVolume': this.audio.setVolume(s.masterVolume); break;
       case 'musicVolume': this.audio.setMusicVolume(s.musicVolume); break;
-      case 'drones': this.range?.setHostile(s.drones === 'hostile'); break;
+      case 'drones':
+        this.range?.setHostile(s.drones === 'hostile');
+        if (this.mode === 'training') this.groundWar?.setActive(s.drones === 'hostile');
+        break;
       default: break;
     }
     this.hud.options = { unit: s.speedUnit, ladder: s.hudPitchLadder, tape: s.hudHeadingTape, flightPath: s.hudFlightPath, contrast: s.highContrast, reduceMotion: s.reduceMotion, scale: s.hudScale, gVignette: s.difficulty === 'arcade' ? 0.25 : s.difficulty === 'standard' ? 0.6 : 1 };
@@ -1175,6 +1183,7 @@ export class Game {
     this.autoCountermeasures(dt);
     this.fleet?.update(dt);
     this.combat.update(dt);
+    this.groundWar?.update(dt, this.rig.camera.position);
     this.range.update();
     this.skirmish?.update();
     if (this.match?.cfg.strike && this.fleet) {
@@ -1456,7 +1465,7 @@ export class Game {
         if (this.feed.length > 5) this.feed.pop();
         if (mine) {
           this.killK = 1;
-          this.say(`SPLASH  ${e.victim.name.toUpperCase()}`, 2.4);
+          this.say(`${e.victim.kind === 'ground' ? 'DESTROYED' : 'SPLASH'}  ${e.victim.name.toUpperCase()}`, 2.4);
           if (dmgNumbers) this.numbers.push({ pos: e.victim.pos.clone(), text: 'KILL', age: 0, kill: true, value: 0, victim: e.victim.id });
         }
         break;

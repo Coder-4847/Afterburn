@@ -79,6 +79,28 @@ export const COBALT: MapDef = {
   },
   erosion: { drops: 90000, strength: 0.9 },
   flora: { kind: 'tropic', cover: 0.55, treeLine: 260, maxSlope: 0.3 },
+  features: [
+    { kind: 'pad', x: -3150, z: 3250, rx: 260, rz: 180, h: 12, blend: 200 },
+    { kind: 'pad', x: 3150, z: -3250, rx: 260, rz: 180, h: 12, blend: 200 },
+    { kind: 'pad', x: -1700, z: -3900, rx: 330, rz: 220, h: 26, blend: 220 },
+    { kind: 'pad', x: 1800, z: 3900, rx: 330, rz: 220, h: 26, blend: 220 },
+    { kind: 'pad', x: 600, z: -8350, rx: 420, rz: 170, h: 6, blend: 220 },
+    { kind: 'pad', x: -600, z: 8350, rx: 420, rz: 170, h: 6, blend: 220 },
+    // a sound right through the central island: the short way between the fleets, below the radar
+    { kind: 'canyon', pts: [[-2300, -300, -14], [-1100, -120, -12], [-200, 80, -12], [700, 60, -12], [2300, 420, -14]], width: 190, wall: 130, ledges: 3, wobble: 50 },
+  ],
+  sites: [
+    { kind: 'depot', x: -3150, z: 3250, heading: 30, team: 'blue' }, { kind: 'depot', x: 3150, z: -3250, heading: 210, team: 'red' },
+    { kind: 'defence', x: -1700, z: -3900, team: 'blue' }, { kind: 'defence', x: 1800, z: 3900, team: 'red' },
+    { kind: 'radar', x: -10300, z: -6200, team: 'blue' }, { kind: 'radar', x: 10300, z: 6200, team: 'red' },
+    { kind: 'port', x: 600, z: -8300, heading: 180, size: 480 }, { kind: 'village', x: 500, z: -8450, r: 420, count: 50, style: 'tropic', church: true },
+    { kind: 'port', x: -600, z: 8300, heading: 0, size: 480 }, { kind: 'village', x: -500, z: 8450, r: 420, count: 50, style: 'tropic', church: true },
+    { kind: 'village', x: -8300, z: 3000, r: 320, count: 26, style: 'tropic' }, { kind: 'village', x: 8300, z: -3000, r: 320, count: 26, style: 'tropic' },
+    { kind: 'arch', x: -1000, z: -100, heading: 98, span: 260, height: 130 }, { kind: 'arch', x: 1050, z: 140, heading: 100, span: 260, height: 125 },
+    { kind: 'stack', x: -2350, z: -800, r: 40, height: 120 }, { kind: 'stack', x: -2600, z: -250, r: 28, height: 85 }, { kind: 'stack', x: 2500, z: 900, r: 40, height: 125 }, { kind: 'stack', x: 2750, z: 350, r: 27, height: 80 },
+    { kind: 'lighthouse', x: -2700, z: -4100 }, { kind: 'lighthouse', x: 2650, z: 4300 },
+    { kind: 'wind', x: -8800, z: 5600, count: 5, heading: 80 }, { kind: 'wind', x: 8800, z: -5600, count: 5, heading: 80 },
+  ],
   airstrips: [
     { id: 'blue-airfield', team: 'blue', name: 'Blue Airfield', x: -9600, z: 3800, heading: 90, length: 1500, width: 48, elevation: 12 },
     { id: 'red-airfield', team: 'red', name: 'Red Airfield', x: 9600, z: -3800, heading: 270, length: 1500, width: 48, elevation: 12 },

@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, CanvasTexture, Color, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial,
+  BoxGeometry, CanvasTexture, Color, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial,
   MeshStandardMaterial, PlaneGeometry, Quaternion, SRGBColorSpace, Vector3,
 } from 'three';
 import type { AirstripDef } from '../data/maps/types';
@@ -152,36 +152,6 @@ export class Airstrip {
       taxi.position.set(tx, 0.16, d.width / 2 + 60);
       taxi.receiveShadow = true;
       g.add(taxi);
-    }
-
-    // --- buildings ---
-    const wall = new MeshStandardMaterial({ color: 0xb9bcbf, roughness: 0.8 });
-    const roof = new MeshStandardMaterial({ color: 0x5c6670, roughness: 0.6, metalness: 0.3 });
-    const glass = new MeshStandardMaterial({ color: 0x1c2b38, roughness: 0.1, metalness: 0.8 });
-    const rnd = mulberry32(d.x + d.z * 7);
-    const bz = d.width / 2 + 190;
-    for (let i = 0; i < 3; i++) {
-      const hx = -280 + i * 90;
-      const body = new Mesh(new BoxGeometry(60, 9, 36), wall);
-      body.position.set(hx, 4.5, bz);
-      const arch = new Mesh(new CylinderGeometry(18, 18, 60, 14, 1, false, 0, Math.PI), roof);
-      arch.rotation.z = Math.PI / 2; // axis along the hangar, half-circle bulging up
-      arch.position.set(hx, 9, bz);
-      arch.scale.set(0.6, 1, 1); // flatten the roof (local x ends up as world y)
-      for (const m of [body, arch]) { m.castShadow = true; m.receiveShadow = true; g.add(m); }
-    }
-    const tower = new Mesh(new BoxGeometry(7, 22, 7), wall);
-    tower.position.set(60, 11, d.width / 2 + 120);
-    const cab = new Mesh(new BoxGeometry(11, 4, 11), glass);
-    cab.position.set(60, 24, d.width / 2 + 120);
-    for (const m of [tower, cab]) { m.castShadow = true; m.receiveShadow = true; g.add(m); }
-    const tankMat = new MeshStandardMaterial({ color: 0xd6d9db, roughness: 0.5, metalness: 0.2 });
-    for (let i = 0; i < 4; i++) {
-      const tank = new Mesh(new CylinderGeometry(9, 9, 12, 20), tankMat);
-      tank.position.set(180 + (i % 2) * 24, 6, bz + 30 + Math.floor(i / 2) * 24 + rnd() * 3);
-      tank.castShadow = true;
-      tank.receiveShadow = true;
-      g.add(tank);
     }
 
     // --- lights ---

@@ -23,6 +23,8 @@ export interface Brain {
 export interface Stats {
   kills: number;
   assists: number;
+  /** Military buildings destroyed. */
+  ground?: number;
   deaths: number;
   shots: number;
   hits: number;

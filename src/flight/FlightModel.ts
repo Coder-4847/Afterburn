@@ -1,4 +1,5 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
+import type { ObstacleHit } from '../world/sites/Structures';
 import type { AircraftDef } from '../aircraft/AircraftDef';
 import type { DifficultyDef } from '../data/difficulty';
 import { FLIGHT } from '../data/tuning';
@@ -56,6 +57,9 @@ export interface SurfaceInfo {
 
 export interface FlightEnv {
   surfaceAt(x: number, z: number, out: SurfaceInfo): SurfaceInfo;
+  /** First building between two points (absent in bare simulations), and the highest roof near a point. */
+  obstacle?(a: Vector3, b: Vector3, out: ObstacleHit): boolean;
+  ceiling?(x: number, z: number): number;
 }
 
 // scratch objects (the flight model runs for every aircraft, every tick: no allocations)
@@ -72,6 +76,8 @@ const _ws = new Vector3();
 const _axis = new Vector3();
 const _tgt = new Vector3();
 const _pt = new Vector3();
+const _pb = new Vector3();
+const _ob: ObstacleHit = { t: 0, index: 0, point: new Vector3() };
 const _qi = new Quaternion();
 const _dq = new Quaternion();
 const _m = new Matrix4();
@@ -597,6 +603,10 @@ export class FlightModel {
     }
     const s = env.surfaceAt(this.pos.x, this.pos.z, _surf);
     this.agl = this.pos.y - s.height;
+    if (env.obstacle?.(_pt.copy(this.pos).addScaledVector(this.vel, -dt), this.pos, _ob)) {
+      this.crashed = 'Building';
+      return;
+    }
     if (this.pos.y < s.height + 1) {
       this.pos.y = s.height + 1;
       this.crashed = s.height <= 0.01 ? 'Water' : 'Terrain';
@@ -610,6 +620,21 @@ export class FlightModel {
     const s = env.surfaceAt(this.pos.x, this.pos.z, _surf);
     this.agl = this.pos.y - s.height;
     this.onDeck = !!s.onDeck;
+    // walls, bridges and rock arches: along the fuselage from where the tail was, and across the wings
+    if (env.obstacle && this.speed > 22) {
+      this.forward(_fwd);
+      this.rightVec(_right);
+      const half = this.def.model.length * 0.45;
+      const tip = this.def.model.wing.span * 0.46;
+      _pt.copy(this.pos).addScaledVector(this.vel, -dt).addScaledVector(_fwd, -half * 0.5);
+      _pb.copy(this.pos).addScaledVector(_fwd, half);
+      let hit = env.obstacle(_pt, _pb, _ob);
+      if (!hit) hit = env.obstacle(_pt.copy(this.pos).addScaledVector(_right, -tip), _pb.copy(this.pos).addScaledVector(_right, tip), _ob);
+      if (hit) {
+        this.crashed = 'Building';
+        return;
+      }
+    }
     // gear destroyed while rolling: it collapses at once and the aircraft settles onto its belly
     if (this.grounded && this.mods.gearBroken && this.gearPos > 0) {
       this.pos.y -= lerp(f.bellyHeight, f.gearHeight, this.gearPos) - f.bellyHeight;

@@ -116,7 +116,7 @@ export type SiteDef =
   | { kind: 'industry'; x: number; z: number; rx: number; rz: number; heading: number }
   | { kind: 'city'; x: number; z: number; rx: number; rz: number; heading: number; towers: number }
   | { kind: 'bridge'; a: [number, number]; b: [number, number]; deck: number; style: 'girder' | 'suspension' | 'arch'; name: string }
-  | { kind: 'dam'; a: [number, number]; b: [number, number]; crest: number; foot: number }
+  | { kind: 'dam'; a: [number, number]; b: [number, number]; crest: number; foot: number; reservoir?: { x: number; z: number; r: number; h: number } }
   | { kind: 'arch'; x: number; z: number; heading: number; span: number; height: number }
   | { kind: 'stack'; x: number; z: number; r: number; height: number }
   | { kind: 'lighthouse'; x: number; z: number }

@@ -6,6 +6,7 @@ import { lightingFor } from '../data/maps/lighting';
 import type { MapDef } from '../data/maps/types';
 import { yieldToMain } from '../core/math';
 import type { TimeOfDay } from '../core/Settings';
+import type { Attacker } from '../weapons/types';
 import type { QualityPreset } from '../render/quality';
 import type { FlightEnv, SurfaceInfo } from '../flight/FlightModel';
 import { Airstrip } from './Airstrip';
@@ -14,6 +15,9 @@ import { Clouds } from './Clouds';
 import { Heightmap } from './Heightmap';
 import { makeNoiseTexture } from './NoiseTexture';
 import { Sky, fogColorFor, makeSkyUniforms } from './Sky';
+import { SiteLayout } from './sites/layout';
+import { siteUniforms } from './sites/material';
+import { Structures, type ObstacleHit } from './sites/Structures';
 import { Terrain } from './Terrain';
 import { Vegetation } from './Vegetation';
 import { Water } from './Water';
@@ -83,11 +87,12 @@ export class World implements FlightEnv {
     private quality: QualityPreset,
     private noise: Texture,
     readonly field: CloudField,
+    readonly structures: Structures,
   ) {
     this.weather = new Weather(this.scene, map, noise);
     const scene = this.scene;
     scene.fog = this.fog;
-    scene.add(terrain.group, water.mesh, sky.mesh);
+    scene.add(terrain.group, water.mesh, sky.mesh, structures.group);
     if (map.groundPlane) {
       water.mesh.visible = false;
       const g = new Mesh(
@@ -128,6 +133,10 @@ export class World implements FlightEnv {
     const hm = await Heightmap.generate(map, TERRAIN_RES, (p) => onProgress(p * 0.7, 'Generating terrain'));
     onProgress(0.72, 'Baking textures');
     await yieldToMain();
+    const structures = new Structures(map.size);
+    new SiteLayout(map, hm, structures).build();
+    structures.finish(quality.shadows);
+    await yieldToMain();
     const tex = hm.buildTextures();
     const noise = makeNoiseTexture(256, map.seed);
     const sky = new Sky(makeSkyUniforms());
@@ -136,7 +145,7 @@ export class World implements FlightEnv {
     const terrain = new Terrain(hm, map, tex, noise, quality, field);
     onProgress(0.9, 'Building scene');
     await yieldToMain();
-    const w = new World(map, hm, terrain, water, sky, renderer, quality, noise, field);
+    const w = new World(map, hm, terrain, water, sky, renderer, quality, noise, field, structures);
     w.setQuality(quality);
     w.setTimeOfDay(tod);
     onProgress(1, 'Ready');
@@ -156,6 +165,7 @@ export class World implements FlightEnv {
     this.water.setSea(w.sea);
     this.cloudCount = -1;
     this.buildClouds(this.quality.clouds);
+    siteUniforms.uNight.value = { day: 0, dawn: 0.7, sunset: 0.85, storm: 0.55 }[tod];
     this.sky.apply(p);
     this.sun.color.set(p.sunColor);
     this.sun.intensity = p.sunIntensity;
@@ -197,6 +207,7 @@ export class World implements FlightEnv {
     this.buildClouds(q.clouds);
     this.terrain.setQuality(q);
     this.vegetation?.setQuality(q);
+    this.structures.setQuality(q.shadows, q.siteRange);
     this.water.setDetail(q.waterDetail);
     this.fog.density = this.fogBase * q.fogScale + this.cloudFog;
 
@@ -261,6 +272,22 @@ export class World implements FlightEnv {
     return out;
   }
 
+  obstacle(a: Vector3, b: Vector3, out: ObstacleHit): boolean {
+    return this.structures.segment(a, b, out);
+  }
+
+  ceiling(x: number, z: number): number {
+    return this.structures.ceiling(x, z);
+  }
+
+  strike(index: number, damage: number, point: Vector3, who: Attacker | null, weapon: string): void {
+    this.structures.strike(index, damage, point, who, weapon);
+  }
+
+  blastSites(point: Vector3, radius: number, warhead: number, who: Attacker | null, weapon: string): void {
+    this.structures.blast(point, radius, warhead, who, weapon);
+  }
+
   /** Nearest airstrip to a point (any team), for HUD hints and spawning. */
   nearestAirstrip(x: number, z: number): Airstrip {
     let best = this.airstrips[0];
@@ -282,6 +309,7 @@ export class World implements FlightEnv {
     }
     this.terrain.update(cp);
     this.vegetation?.update(cp);
+    siteUniforms.uSiteCam.value = cp;
 
     // fog follows the sky in the direction we're looking
     camera.getWorldDirection(_fwd);
@@ -328,6 +356,7 @@ export class World implements FlightEnv {
   dispose(): void {
     this.weather.clear();
     this.vegetation?.dispose();
+    this.structures.dispose();
     this.field.dispose();
     this.scene.traverse((o) => {
       const m = o as Mesh;
