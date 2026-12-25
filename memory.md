@@ -5,7 +5,7 @@ code. It records what the game is, how the code is organised, every system's cur
 work, how to test things in this environment, what has been done, and what is still open. If you change something significant,
 update the relevant section (and the "Change log" at the bottom) before you finish.
 
-Last updated: 2026-12-25, after change 21 (overhaul phase 3). Sections 5.x describe earlier rounds; where change 19-21 differ, the change log wins.
+Last updated: 2026-12-25, after change 22 (play-test round). Sections 5.x describe earlier rounds; where change 19-21 differ, the change log wins.
 
 ---
 
@@ -18,7 +18,6 @@ no accounts, and **no asset downloads**. Terrain, aircraft, textures, audio and 
 - Repo (local): `C:\Programming\Visual Studio Code\Afterburn`
 - Remote: https://github.com/Coder-4847/Afterburn.git, branch `master`
 - Live: https://coder-4847.github.io/Afterburn/ (GitHub Pages, deployed by `.github/workflows/deploy.yml` on every push to `main`/`master`)
-- Git user: Ettan Bansal (`bansalettan@gmail.com`)
 - Status: v1.0.0 feature set (6 phases) plus feedback rounds up to change 18, all committed and pushed (see the change log and `git log` for the latest commit). Change 16 commit was `20c7338` (Pages deploy for it completed with success; the live JS bundle matched the local build).
 
 ### Scripts
