@@ -343,7 +343,7 @@ export class Game {
     this.briefed = false;
     this.applySetting('difficulty', true);
     this.world.terrain.prewarm(this.rig.camera.position);
-    this.world.vegetation?.prewarm(this.rig.camera.position);
+    this.world.vegetation?.prewarm(this.rig.camera);
   }
 
   /** Apply a changed map / sortie setup: shows the loading panel, then returns to the ready screen. */
@@ -1741,6 +1741,12 @@ export class Game {
     }
     for (const d of this.combat.dummies) if (d.alive) list.push({ x: d.pos.x, z: d.pos.z, team: d.team, kind: 'air', heading: 0, selected: d === sel });
     for (const t of this.combat.ground) if (t.alive) list.push({ x: t.pos.x, z: t.pos.z, team: t.team, kind: 'ground', heading: 0, selected: t === sel });
+    // ground installations: only the hostile ones worth a bomb, and only nearby, so the map stays readable
+    for (const t of this.combat.sites) {
+      if (!t.alive || (t.team === fg.team && t !== sel)) continue;
+      if (Math.abs(t.pos.x - f.pos.x) + Math.abs(t.pos.z - f.pos.z) > 9000 && t !== sel) continue;
+      list.push({ x: t.pos.x, z: t.pos.z, team: t.team, kind: 'ground', heading: 0, selected: t === sel });
+    }
     for (const th of this.combat.threats(fg)) list.push({ x: th.missile.pos.x, z: th.missile.pos.z, team: 'red', kind: 'missile', heading: 0, selected: false });
     return { x: f.pos.x, z: f.pos.z, heading: f.heading(), contacts: list };
   }

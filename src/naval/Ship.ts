@@ -1,8 +1,8 @@
-import { Vector3 } from 'three';
+import { Group, Mesh, Vector3 } from 'three';
 import { clamp } from '../core/math';
 import { SimpleTarget } from '../weapons/Targets';
 import type { Attacker, SegHit, Team } from '../weapons/types';
-import { buildShip, SHIP_DIMS, SHIP_MOUNTS, type ShipKind } from './ShipModel';
+import { buildShip, shipWreckage, SHIP_DIMS, SHIP_MOUNTS, type ShipKind } from './ShipModel';
 
 const _l = new Vector3();
 
@@ -24,6 +24,13 @@ export class Ship extends SimpleTarget {
   gunCool: number[];
   samCool: number[];
   private baseY: number;
+  /** Bow, midships, stern: each has its own strength, its own guns and its own fire. */
+  readonly sections = [0, 1, 2].map(() => ({ hp: 0, max: 0, dead: false }));
+  /** Called when a section is wrecked (the fleet adds the explosion and the fire). */
+  onSection?: (s: Ship, i: number) => void;
+  private list = 0;
+  private listNow = 0;
+  private halves: Group[] | null = null;
 
   constructor(name: string, readonly shipKind: ShipKind, team: Team, teamHex: number, x: number, z: number, heading: number, seaLevel: number) {
     const d = SHIP_DIMS[shipKind];
@@ -35,6 +42,7 @@ export class Ship extends SimpleTarget {
     this.baseY = seaLevel;
     this.pos.set(x, seaLevel + d.top * 0.4, z);
     this.mesh.add(buildShip(shipKind, team, teamHex));
+    for (const q of this.sections) q.hp = q.max = d.hp * 0.36;
     this.gunCool = SHIP_MOUNTS[shipKind].gun.map(() => 1 + Math.random() * 2);
     this.samCool = SHIP_MOUNTS[shipKind].sam.map(() => 3 + Math.random() * 7);
     this.applyPose();
@@ -49,7 +57,13 @@ export class Ship extends SimpleTarget {
     this.mesh.position.set(this.pos.x, this.baseY - sink * (this.dims.draft + this.dims.top * 0.9), this.pos.z);
     // local +X forward: rotate so it points along the world heading (0 = north = -Z)
     this.mesh.rotation.set(0, Math.PI / 2 - this.heading, 0, 'YXZ');
-    this.mesh.rotation.z = sink * 0.35 * (this.shipKind === 'carrier' ? 0.5 : 1);
+    this.mesh.rotation.x = this.listNow * (1 + sink * 2);
+    if (this.halves) {
+      // broken in two: both ends rise as the middle floods
+      const k = Math.min(1, sink * 1.5);
+      this.halves[0].rotation.z = k * 0.5;
+      this.halves[1].rotation.z = -k * 0.42;
+    } else this.mesh.rotation.z = sink * 0.35 * (this.shipKind === 'carrier' ? 0.5 : 1) * (this.sections[2].dead ? 1 : -1);
   }
 
   /** Local (+X forward, +Y up from the waterline, +Z starboard) to world. */
@@ -100,8 +114,58 @@ export class Ship extends SimpleTarget {
   hit(h: SegHit, damage: number, attacker: Attacker | null, weapon: string): void {
     // cannon rounds barely scratch a warship; rockets and bombs are what sink them
     const k = weapon === 'Cannon' ? 0.22 : 1;
+    this.wound(this.toLocal(h.point, _l), damage * k);
     this.take(damage * k, attacker, weapon);
-    void h;
+  }
+
+  /** Which third of the hull a local position belongs to. */
+  sectionAt(lx: number): number {
+    const t = lx / this.dims.length;
+    return t > 0.17 ? 0 : t > -0.17 ? 1 : 2;
+  }
+
+  private wound(l: Vector3, damage: number): void {
+    if (!this.alive) return;
+    const i = this.sectionAt(l.x);
+    const s = this.sections[i];
+    if (s.dead) return;
+    s.hp -= damage;
+    if (s.hp > 0) return;
+    s.dead = true;
+    this.list += (l.z >= 0 ? 1 : -1) * (this.shipKind === 'carrier' ? 0.025 : 0.07);
+    if (i === 2 && this.patrol) this.patrol.speed *= 0.12; // screws gone: dead in the water
+    this.mesh.add(shipWreckage(this.shipKind, i));
+    this.onSection?.(this, i);
+  }
+
+  /** Torn apart amidships: every triangle goes with the end it is nearer to. */
+  private breakApart(): void {
+    const model = this.mesh.children[0];
+    const halves = [new Group(), new Group()];
+    model.updateMatrixWorld(true);
+    const inv = this.mesh.matrixWorld.clone().invert();
+    model.traverse((o) => {
+      const m = o as Mesh;
+      if (!m.isMesh) return;
+      const g = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(inv.clone().multiply(m.matrixWorld));
+      const p = g.attributes.position;
+      const keep: number[][] = [[], []];
+      for (let i = 0; i < p.count; i += 3) {
+        const cx = (p.getX(i) + p.getX(i + 1) + p.getX(i + 2)) / 3 + Math.sin(p.getY(i) * 0.7) * 4;
+        keep[cx > 0 ? 0 : 1].push(i, i + 1, i + 2);
+      }
+      keep.forEach((k, h) => {
+        if (!k.length) return;
+        const piece = g.clone();
+        piece.setIndex(k);
+        const mm = new Mesh(piece, m.material);
+        mm.castShadow = true;
+        halves[h].add(mm);
+      });
+    });
+    model.visible = false;
+    this.mesh.add(...halves);
+    this.halves = halves;
   }
 
   blast(point: Vector3, radius: number, warhead: number, attacker: Attacker | null, weapon: string): void {
@@ -113,12 +177,16 @@ export class Ship extends SimpleTarget {
     const d = Math.hypot(dx, dy, dz);
     if (d > radius) return;
     const f = Math.pow(1 - clamp(d / radius, 0, 1), 1.2);
+    this.wound(l, warhead * f * 1.1);
     this.take(warhead * f * 1.1, attacker, weapon);
   }
 
   update(dt: number): void {
     this.clock += dt;
+    this.listNow += (this.list - this.listNow) * Math.min(1, dt * 0.35);
     if (!this.alive) {
+      this.mesh.visible = true;
+      if (this.sinkT === 0 && this.sections[1].dead && this.shipKind !== 'submarine') this.breakApart();
       this.sinkT += dt;
       this.applyPose();
       return;

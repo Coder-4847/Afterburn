@@ -1,6 +1,6 @@
 import {
   BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, Group, IcosahedronGeometry, InstancedBufferAttribute, OctahedronGeometry,
-  InstancedMesh, Matrix4, MeshLambertMaterial, Quaternion, Vector3,
+  InstancedMesh, Matrix4, MeshLambertMaterial, PerspectiveCamera, Quaternion, Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { FloraDef, MapDef } from '../data/maps/types';
@@ -10,6 +10,10 @@ import type { Heightmap } from './Heightmap';
 
 /** Side of one patch of plants (m). Patches come and go as the camera moves; what grows in each is fixed by its position. */
 const TILE = 240;
+let _arr = new Float32Array(0);
+let _col = new Float32Array(0);
+const _d = new Vector3();
+const _t = new Vector3();
 
 type Rnd = () => number;
 const _m = new Matrix4();
@@ -176,18 +180,22 @@ function speciesFor(def: FloraDef, seed: number): Species[] {
   }
 }
 
+/** What grows on one tile, ready to copy into the instance buffers. */
+interface Patch { m: Float32Array; c: Float32Array; n: number; x: number; y: number; z: number }
+
 interface Layer {
   mesh: InstancedMesh;
+  /** Most plants of this kind on one tile. */
   cap: number;
-  /** Tile held by each slot, or ''. */
-  slots: string[];
-  free: number[];
-  held: Map<string, number>;
+  /** Room in the instance buffers. */
+  room: number;
+  held: Map<string, Patch>;
 }
 
 /**
  * Woods, scrub and boulders around the camera. The terrain shader paints the same woods as colour out to the horizon; within a few
- * kilometres real trees stand on that colour. One draw call per species and detail level: every patch owns a fixed block of instances.
+ * kilometres real trees stand on that colour. One draw call per species and detail level; only patches in
+ * front of the camera are copied into the instance buffers, and only the plants that exist.
  */
 export class Vegetation {
   readonly group = new Group();
@@ -201,6 +209,10 @@ export class Vegetation {
   private queue: { key: string; i: number; j: number; near: boolean; d: number }[] = [];
   private dens: number[] = [];
   private mats: MeshLambertMaterial[] = [];
+  private dirty = true;
+  private packDir = new Vector3();
+  private packHalf = 0;
+  private packPos = new Vector3(1e9, 0, 0);
 
   constructor(private map: MapDef, private hm: Heightmap, private q: QualityPreset) {
     this.species = speciesFor(map.flora!, map.seed);
@@ -234,13 +246,13 @@ export class Vegetation {
     };
     const mk = (g: BufferGeometry, cap: number, n: number, m: MeshLambertMaterial, shadow: boolean): Layer => {
       const mesh = new InstancedMesh(g, m, Math.max(1, cap * n));
-      mesh.instanceMatrix.array.fill(0);
+      mesh.count = 0;
       mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(Math.max(1, cap * n) * 3).fill(1), 3);
       mesh.frustumCulled = false;
       mesh.castShadow = shadow;
       mesh.receiveShadow = shadow;
       this.group.add(mesh);
-      return { mesh, cap, slots: Array.from({ length: n }, () => ''), free: Array.from({ length: n }, (_, i) => n - 1 - i), held: new Map() };
+      return { mesh, cap, room: Math.max(1, cap * n), held: new Map() };
     };
     const nm = mat(true);
     const fm = mat(false);
@@ -261,6 +273,7 @@ export class Vegetation {
     this.near = [];
     this.far = [];
     this.queue = [];
+    this.dirty = true;
   }
 
   private fill(layers: Layer[], key: string, i: number, j: number): void {
@@ -270,15 +283,10 @@ export class Vegetation {
     const z0 = j * TILE;
     this.species.forEach((sp, k) => {
       const l = layers[k];
-      const slot = l.free.pop();
-      if (slot === undefined) return;
-      l.held.set(key, slot);
-      l.slots[slot] = key;
       const rnd = mulberry32(((i * 73856093) ^ (j * 19349663) ^ (k * 83492791)) >>> 0);
-      const arr = l.mesh.instanceMatrix.array as Float32Array;
-      const col = l.mesh.instanceColor!.array as Float32Array;
-      let n = slot * l.cap;
-      const end = n + l.cap;
+      const arr = _arr.length >= l.cap * 16 ? _arr : (_arr = new Float32Array(l.cap * 16));
+      const col = _col.length >= l.cap * 3 ? _col : (_col = new Float32Array(l.cap * 3));
+      let n = 0;
       for (let t = 0; t < l.cap; t++) {
         const x = x0 + rnd() * TILE;
         const z = z0 + rnd() * TILE;
@@ -292,11 +300,14 @@ export class Vegetation {
         const y = hm.sample(x, z);
         if (y < this.map.seaLevel + 2.2 || y > fl.treeLine * 1.15) continue;
         if (w < 0.05 && (hm.built(x, z) > 0.05 || hm.roadDistance(x, z) < 6 || hm.slope(x, z) > fl.maxSlope + 0.1)) continue;
+        const gx = (hm.sample(x + 9, z) - hm.sample(x - 9, z)) / 18;
+        const gz = (hm.sample(x, z + 9) - hm.sample(x, z - 9)) / 18;
+        const steep = Math.hypot(gx, gz);
+        // nothing clings to a cliff, and a whole clump sheared down one looks like nothing on earth
+        if (steep > 0.8 || (steep > 0.55 && size > 7 && rnd() < (steep - 0.55) * 4)) continue;
         _m.compose(_p.set(x, y - 0.25, z), _q.setFromAxisAngle(_e, turn), _s.set(size * (0.85 + 0.3 * c1 * 0.5), size, size * (0.85 + 0.3 * c2 * 0.5)));
         _m.toArray(arr, n * 16);
         // lean the footprint, not the trunks: every tree of a clump stands on the slope
-        const gx = (hm.sample(x + 9, z) - hm.sample(x - 9, z)) / 18;
-        const gz = (hm.sample(x, z + 9) - hm.sample(x, z - 9)) / 18;
         arr[n * 16 + 1] += gx * arr[n * 16] + gz * arr[n * 16 + 2];
         arr[n * 16 + 9] += gx * arr[n * 16 + 8] + gz * arr[n * 16 + 10];
         col[n * 3] = c1 * (0.9 + 0.1 * c2);
@@ -304,28 +315,59 @@ export class Vegetation {
         col[n * 3 + 2] = c1 * c2 * 0.95;
         n++;
       }
-      arr.fill(0, n * 16, end * 16);
-      l.mesh.instanceMatrix.addUpdateRange(slot * l.cap * 16, l.cap * 16);
-      l.mesh.instanceMatrix.needsUpdate = true;
-      l.mesh.instanceColor!.addUpdateRange(slot * l.cap * 3, l.cap * 3);
-      l.mesh.instanceColor!.needsUpdate = true;
+      l.held.set(key, { m: arr.slice(0, n * 16), c: col.slice(0, n * 3), n, x: x0 + TILE / 2, y: hm.sample(x0 + TILE / 2, z0 + TILE / 2), z: z0 + TILE / 2 });
     });
+    this.dirty = true;
   }
 
   private release(layers: Layer[], key: string): void {
-    for (const l of layers) {
-      const slot = l.held.get(key);
-      if (slot === undefined) continue;
-      l.held.delete(key);
-      l.slots[slot] = '';
-      l.free.push(slot);
-      (l.mesh.instanceMatrix.array as Float32Array).fill(0, slot * l.cap * 16, (slot + 1) * l.cap * 16);
-      l.mesh.instanceMatrix.addUpdateRange(slot * l.cap * 16, l.cap * 16);
-      l.mesh.instanceMatrix.needsUpdate = true;
-    }
+    for (const l of layers) if (l.held.delete(key)) this.dirty = true;
   }
 
-  update(cam: Vector3, budget = 5): void {
+  /** Copy the patches the camera can see into the buffers. Near ones go in whatever the direction: their shadows may be in view. */
+  private pack(cam: PerspectiveCamera): void {
+    cam.getWorldDirection(_d);
+    const t = Math.tan((cam.fov * Math.PI) / 360);
+    // half the screen's diagonal, so rolling never uncovers a gap, and room to turn before the next copy
+    const half = Math.atan(Math.hypot(t, t * cam.aspect)) + 0.2;
+    if (!this.dirty && _d.dot(this.packDir) > 0.993 && cam.position.distanceToSquared(this.packPos) < 3600 && half <= this.packHalf + 0.03) return;
+    this.dirty = false;
+    this.packDir.copy(_d);
+    this.packPos.copy(cam.position);
+    this.packHalf = half;
+    const R = TILE * 0.8 + 60;
+    const put = (l: Layer, all: boolean): void => {
+      const im = l.mesh.instanceMatrix;
+      const ic = l.mesh.instanceColor!;
+      let n = 0;
+      for (const q of l.held.values()) {
+        if (!q.n) continue;
+        if (!all) {
+          _t.set(q.x, q.y, q.z).sub(cam.position);
+          const d = _t.length();
+          if (d > R && Math.acos(Math.max(-1, Math.min(1, _t.dot(_d) / d))) > half + Math.asin(R / d)) continue;
+        }
+        if (n + q.n > l.room) break;
+        (im.array as Float32Array).set(q.m, n * 16);
+        (ic.array as Float32Array).set(q.c, n * 3);
+        n += q.n;
+      }
+      l.mesh.count = n;
+      l.mesh.visible = n > 0;
+      if (!n) return;
+      im.clearUpdateRanges();
+      im.addUpdateRange(0, n * 16);
+      im.needsUpdate = true;
+      ic.clearUpdateRanges();
+      ic.addUpdateRange(0, n * 3);
+      ic.needsUpdate = true;
+    };
+    for (const l of this.near) put(l, true);
+    for (const l of this.far) put(l, false);
+  }
+
+  update(camera: PerspectiveCamera, budget = 5): void {
+    const cam = camera.position;
     this.uCam.value.copy(cam);
     this.group.visible = cam.y < 6000;
     if (Math.hypot(cam.x - this.lastX, cam.z - this.lastZ) > 40) {
@@ -366,10 +408,11 @@ export class Vegetation {
       this.fill(a, t.key, t.i, t.j);
       this.release(t.near ? this.far : this.near, t.key);
     }
+    if (this.group.visible) this.pack(camera);
   }
 
   /** Plant everything around a point at once (while loading). */
-  prewarm(cam: Vector3): void {
+  prewarm(cam: PerspectiveCamera): void {
     this.lastX = 1e9;
     this.update(cam, 1e6);
   }

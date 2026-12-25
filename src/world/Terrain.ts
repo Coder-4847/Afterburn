@@ -172,7 +172,7 @@ vec3 gTerrainNormal; float gTRough;`,
   vec4 nB = texture2D(uNoiseTex, q2 * 0.0031);
   vec4 nC = texture2D(uNoiseTex, q * 0.019);
   vec4 nD = texture2D(uNoiseTex, q2 * 0.113) * 0.55 + texture2D(uNoiseTex, q * 0.047 + 0.31) * 0.45;
-  vec4 nE = texture2D(uNoiseTex, q * 0.61);
+  vec4 nE = texture2D(uNoiseTex, q * 0.23) * 0.5 + texture2D(uNoiseTex, q2 * 0.087 + 0.4) * 0.5;
   float dist = distance(vTWorld, cameraPosition);
   float fine = 1.0 - smoothstep(120.0, 700.0, dist);
   float mid = 1.0 - smoothstep(250.0, 1900.0, dist);

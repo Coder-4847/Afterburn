@@ -36,7 +36,12 @@ ${small ? 'float sd = distance(instanceMatrix[3].xz, uSiteCam.xz);\ntransformed 
       .replace('#include <common>', `#include <common>
 uniform float uNight;
 varying vec3 vSp; varying vec3 vSn; varying vec2 vSw;
-float siteHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1130, 0.1379)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }`)
+float siteHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1130, 0.1379)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+float siteNoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(siteHash(i), siteHash(i + vec3(1, 0, 0)), f.x), mix(siteHash(i + vec3(0, 1, 0)), siteHash(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(siteHash(i + vec3(0, 0, 1)), siteHash(i + vec3(1, 0, 1)), f.x), mix(siteHash(i + vec3(0, 1, 1)), siteHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 float sGlass = 0.0, sLit = 0.0;
 if (vSw.x > 0.5 && abs(vSn.y) < 0.5) {
@@ -52,6 +57,14 @@ if (vSw.x > 0.5 && abs(vSn.y) < 0.5) {
   float far = clamp(max(w.x, w.y) * 1.6 - 0.35, 0.0, 1.0);
   sLit = uNight * mix(step(0.56, h) * (0.45 + 0.8 * fract(h * 17.0)), 0.36, far) * sGlass;
   diffuseColor.rgb = mix(diffuseColor.rgb, curtain ? diffuseColor.rgb * 0.45 : vec3(0.045, 0.06, 0.075), sGlass * 0.9);
+}
+if (vSw.x < -0.5) {
+  // rock: beds, grain and dark clefts, finer the closer you are
+  vec3 q = vSp * vec3(0.11, 0.3, 0.11);
+  float a = siteNoise(q * 0.45) * 0.45 + siteNoise(q * 1.7) * 0.33 + siteNoise(q * 6.0) * 0.22;
+  float bed = siteNoise(vec3(vSp.y * 0.21 + siteNoise(q * 0.3) * 2.0, 3.0, 7.0));
+  diffuseColor.rgb *= (0.62 + 0.75 * a) * (0.8 + 0.4 * bed);
+  diffuseColor.rgb *= 1.0 - 0.35 * smoothstep(0.56, 0.7, siteNoise(vSp * vec3(0.16, 0.035, 0.16) + 9.0));
 }
 // streaks and dust so flat walls are not flat
 float sGr = siteHash(floor(vec3(vSp.x * 0.45, vSp.y * 0.09, vSp.z * 0.45) + vSw.y * 40.0));

@@ -252,7 +252,9 @@ reproducible; generators: `archipelago`, `desert`, `alpine` (`world/generators`)
 - `coral` Coral Archipelago: tropical islands, Blue west / Red east, six airstrips, central volcano. Default map.
 - `sandstorm` Sandstorm Basin: desert, mesas, haze, no sea (`groundPlane`).
 - `frostline` Frostline Alps: mountain island, valleys, frozen lakes.
-- `cobalt` Cobalt Sea: **Carrier Strike only**, open ocean, middle island chain, an airfield island behind each fleet.
+- `meridian` Port Meridian: mainland coast (`coast` generator), 46-tower city, industry, refinery, two ports, suspension bridge.
+- Each map file also has `features` (volcano, canyon, ridge, pad: change the terrain before texturing) and `sites` (city, port, village, airbase defences, bridge, dam, arch...: expanded by `world/sites/layout.ts`). Coordinates there are final metres, NOT multiplied by the map scale; airstrips are.
+- `cobalt` Cobalt Sea: **Carrier Strike only** (`T.map('cobalt')` in a harness silently gives Coral unless `sortie` is `carrier`), open ocean, middle island chain, an airfield island behind each fleet.
 `Airstrip` lights only exist over land (lamps sample the heightmap; approach strings stop at the first lamp that would be over
 water). Verified: zero lamps over water on all Coral strips.
 
@@ -369,6 +371,16 @@ importing and appending it in `index.ts`.
     - **Destruction** (`damage/parts.ts`, `damage/DamageModel.ts`, `aircraft/SkinDamage.ts`, `render/HitCam.ts`): about 20 parts per jet that come off separately; shells pass through; fragments; bullet holes and burns are uniforms (28 marks) drawn in the skin shader from the rest position; every lost part changes lift, drag, roll, yaw or pitch; break-ups by location; hit camera (settings toggle).
     - **Models** (`aircraft/ProceduralJet.ts`, `SkinProbe.ts`, `SimpleJet.ts`, `Cockpit3D.ts`): build groups `hull` and `wings` are shared out into `parts` by `bake()` and merged to one mesh per part. **Anything that moves must be in a `parts` group and in `movers`, or it is baked static.** Fittings are seated on the real skin with `SkinProbe`. Triangles crossing a break line are split (`splitAcross`) so nothing leaves long needles. Beyond about 950 m a jet is one small mesh (`lodGeometry`).
     - Checked headless: 37-103 cannon hits to kill depending on jet and angle, every part loss changes the flight on all 14 jets, landing on all difficulties, spin and recovery, respawn repairs everything, carrier start, 150 s AI battles without errors. Not checked: feel and frame rate on a real GPU.
+
+20. **Overhaul phase 2: the world** (2026-12-25). What changed:
+    - **Terrain**: noise, then droplet erosion, then `features`, then cover (`cover` RGBA: woods, wear, built-up, distance to road). Rock, soil, snow, woods and sharp roads are drawn in the terrain shader. No road geometry.
+    - **Sky**: ray-marched volume clouds (`CloudField`, `CloudPass`), height haze, `dawn` / `storm` conditions, rain, lightning, moving dust walls.
+    - **Trees** (`Vegetation.ts`): 240 m patches; `pack()` copies only patches in view into the instance buffers. Do not go back to fixed slots: empty slots were 3-4 M wasted triangles.
+    - **Structures** (`world/sites`): `kit.ts` (building types with hp, boxes, ruin, fall mode, fuel), one InstancedMesh per type, `segment` / `blast` / `strike` / `ceiling`; bullets, missiles, bombs and jets all test the same oriented boxes; the AI flies above `ceiling`. Rings in `rocks.ts` may be wound either way: `skin` checks the volume.
+    - **Ground war** (`ground/GroundWar.ts`): fires, chain explosions, flak and SAM sites. A SAM needs its own radar alive and a target above 110 m. Ground kills go to `stats.ground`, not the match score. Off in free flight unless drones are hostile; ignores `invulnerable` fighters.
+    - **Ships**: three sections with their own hp, silenced mounts, fires, list; breaks in two if midships is wrecked. Sunk ships used to vanish at once; now they sink.
+    - **Effects**: lit, lumpy smoke (`smokeLight`), staged explosions, water columns, dust skirts.
+    - Checked headless: all maps in several conditions, low to ultra, 100 s AI battles on all five maps without errors, SAM rules, chain explosions, bridge collapse, reset on a new sortie, flying under the bridge, crashing into a tower, landings on all jets and difficulties, carrier start. Triangles 0.4-1.7 M, 100-400 draw calls. Not checked: feel and frame rate on a real GPU.
 
 ---
 

@@ -33,7 +33,7 @@ export const FROSTLINE: MapDef = {
     snow: 0xf5f8fb,
     seabed: 0x93aab6,
     sandTop: 4,
-    snowLine: 520,
+    snowLine: 360,
     rockSlope: 0.26,
     soil: 0x6b655a,
     forest: 0x1e3326,

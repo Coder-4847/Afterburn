@@ -1,4 +1,4 @@
-import { Vector3 } from 'three';
+import { Color, Vector3 } from 'three';
 import type { AiSkillId } from '../core/Settings';
 import { SAMS } from '../data/weapons';
 import type { ParticleSystem } from '../render/Particles';
@@ -96,6 +96,8 @@ export class GroundWar {
     }
     for (const f of world.map.features ?? []) if (f.kind === 'volcano') this.volcano = { pos: new Vector3(f.x, world.heightmap.sample(f.x, f.z) + 10, f.z), r: f.crater, acc: 0 };
     combat.sites = this.targets;
+    const d = new Color(world.map.palette.soil ?? world.map.palette.sand).lerp(new Color(1, 1, 1), 0.3);
+    combat.dust = [d.r, d.g, d.b];
     st.hooks = {
       hurt: (s, point, damage, who, weapon) => {
         const t = this.byIndex.get(s.index);
@@ -146,7 +148,8 @@ export class GroundWar {
       f.t -= dt;
       if (f.t > 0) continue;
       const s = f.s;
-      const R = s.def.fuel!;
+      // measured from the skin of the tank, not its middle, so a full tank reaches the next one in the row
+      const R = s.def.fuel! + Math.min(22, s.reach * 0.75);
       _p.set(s.pos.x, s.pos.y + Math.min(8, (s.top - s.pos.y) * 0.5), s.pos.z);
       this.combat.detonate(_p, R, 240, f.who, 'Secondary explosion', Math.min(46, 8 + R * 0.75));
     }

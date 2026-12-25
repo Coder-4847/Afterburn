@@ -81,6 +81,7 @@ export class SiteLayout {
       case 'village': this.village(s); break;
       case 'arch': {
         const id = `arch${this.custom++}`;
+        this.hm.pave(s.x, s.z, 1, 0, s.span * 0.9);
         this.st.define(rockArch(id, s.span, s.height, this.map.palette.rock, this.green(), 40 + this.custom));
         this.st.add(id, s.x, this.footing(s.x, s.z), s.z, -s.heading * DEG);
         break;

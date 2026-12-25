@@ -181,6 +181,7 @@ export class Fleet {
     for (const f of this.combat.fighters) if (f.alive && !f.invulnerable) targets.push(f);
 
     for (const s of this.ships) {
+      this.sectionFires(s, dt);
       // (Combat.update already steps every ground target, ships included)
       if (!s.alive) {
         const d = this.decks.get(s);
@@ -190,6 +191,19 @@ export class Fleet {
       }
       this.fire(s, targets, g, dt);
     }
+  }
+
+  /** A wrecked section burns until the sea puts it out. */
+  private sectionFires(s: Ship, dt: number): void {
+    if (s.sinkT > 11) return;
+    const k = s.shipKind === 'carrier' ? 1.7 : 1;
+    s.sections.forEach((q, i) => {
+      if (!q.dead || Math.random() > dt * 9) return;
+      s.toWorld(s.dims.length * [0.32, 0, -0.32][i] + (Math.random() - 0.5) * 14 * k, s.dims.top * (s.shipKind === 'carrier' ? 1.05 : 0.6), (Math.random() - 0.5) * s.dims.beam * 0.5, _p);
+      this.combat.fire.emit(_p.x, _p.y, _p.z, 2, 8, 0, 0.8, 6 * k, 2, 2.8, 1.2, 0.3, 0.6, 0.3);
+      const g = 0.05 + Math.random() * 0.05;
+      this.combat.smoke.emit(_p.x, _p.y + 4, _p.z, 5, 9, 1.5, 13, 6 * k, 34 * k, g, g, g, 0.55, 0.08);
+    });
   }
 
   /** Burning, exploding, sinking. */
@@ -216,6 +230,7 @@ export class Fleet {
     for (let i = 0; i < mounts.gun.length; i++) {
       s.gunCool[i] -= dt;
       const [lx, ly, lz] = mounts.gun[i];
+      if (s.sections[s.sectionAt(lx)].dead) continue;
       s.toWorld(lx, ly, lz, _p);
       if (bursts[i] > 0) {
         const tgt = nearestHostile(targets, _p, g.gunRange, s.team);
@@ -243,6 +258,7 @@ export class Fleet {
       s.samCool[i] -= dt;
       if (s.samCool[i] > 0) continue;
       const [lx, ly, lz] = mounts.sam[i];
+      if (s.sections[s.sectionAt(lx)].dead) continue;
       s.toWorld(lx, ly, lz, _p);
       const tgt = nearestHostile(targets, _p, g.samRange, s.team);
       if (!tgt || tgt.pos.distanceTo(_p) < 700 || tgt.aircraft.flight.agl < 60) {

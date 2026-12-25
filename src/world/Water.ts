@@ -105,7 +105,9 @@ export class Water {
           float cs = texture2D(uCloudSh, (vWorld.xz + uCloudOff) * uCloudK).r * uCloudS;
           body *= 1.0 - cs * 0.8;
 
-          float ndv = max(dot(n, V), 0.0);
+          // facets that turn away hide behind ones that do not: ease into grazing instead of cutting to a full mirror
+          float nd = dot(n, V);
+          float ndv = min(1.0, 0.5 * (nd + sqrt(nd * nd + 0.055)));
           float F = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
           vec3 R = reflect(-V, n);
           R.y = abs(R.y);

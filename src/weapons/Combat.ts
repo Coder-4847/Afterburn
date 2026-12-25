@@ -32,6 +32,7 @@ export const NULL_AUDIO: CombatAudio = { gun() {}, missileLaunch() {}, rocket() 
 
 export interface Env {
   surfaceAt(x: number, z: number, out: SurfaceInfo): SurfaceInfo;
+  readonly seaLevel?: number;
   /** First building between two points, and what to do to it. Absent in bare simulations. */
   obstacle?(a: Vector3, b: Vector3, out: ObstacleHit): boolean;
   strike?(index: number, damage: number, point: Vector3, who: Attacker | null, weapon: string): void;
@@ -133,6 +134,8 @@ export class Combat implements FighterHooks {
   readonly dummies: AirDummy[] = [];
   /** Military buildings: can be designated for rockets and bombs, but hits on them come from their walls (see Structures). */
   sites: SimpleTarget[] = [];
+  /** Colour of the dust this map's ground throws up. */
+  dust: [number, number, number] = [0.62, 0.55, 0.45];
   readonly events = new Emitter<CombatEvent>();
   audio: CombatAudio = NULL_AUDIO;
   clock = 0;
@@ -1036,11 +1039,46 @@ export class Combat implements FighterHooks {
   /** Visual + audio + area damage. */
   detonate(point: Vector3, radius: number, warhead: number, owner: Attacker | null, weapon: string, size: number): void {
     const px = point.x, py = point.y, pz = point.z;
-    for (let i = 0; i < Math.round(8 + size * 1.5); i++) {
-      this.fire.emit(px, py, pz, (Math.random() - 0.5) * size * 3, (Math.random() - 0.3) * size * 3, (Math.random() - 0.5) * size * 3, 0.35 + Math.random() * 0.4, size * 0.4, size * 1.1, 3, 1.9 + Math.random() * 0.5, 0.5, 0.9, 2.5);
+    const r = Math.random;
+    const g = this.env.surfaceAt(px, pz, _surf).height;
+    const low = py - g < size * 0.8 + 3;
+    const sea = low && g <= (this.env.seaLevel ?? 0) + 0.05 && !_surf.onDeck;
+    // flash, and for the big ones a pressure wave that is gone before you have looked
+    this.fire.emit(px, py, pz, 0, 0, 0, 0.12, size * 1.8, size * 2.6, 3, 2.5, 1.7, size > 28 ? 0.4 : 0.7);
+    if (size >= 14) this.smoke.emit(px, py + 1, pz, 0, 0, 0, 0.24, size * 1.2, size * 7, 1, 1, 1, 0.1);
+    // fireball: a churning core that rises and goes dark
+    const n = Math.round(7 + size * 0.7);
+    for (let i = 0; i < n; i++) {
+      const a = r() * 6.283;
+      const v = size * (0.5 + r() * 1.5);
+      const up = low ? r() * 1.4 : (r() - 0.45) * 1.6;
+      this.fire.emit(px, py, pz, Math.cos(a) * v, up * size, Math.sin(a) * v, 0.45 + r() * 0.65, size * 0.35, size * (0.9 + r() * 0.5), 2.6, 1.1 + r() * 0.5, 0.24, size > 28 ? 0.42 : 0.68, 2.6);
     }
-    for (let i = 0; i < Math.round(4 + size * 0.6); i++) {
-      this.smoke.emit(px, py, pz, (Math.random() - 0.5) * size * 1.4, Math.random() * size * 0.9, (Math.random() - 0.5) * size * 1.4, 2.5 + Math.random() * 2.5, size * 0.4, size * 1.6, 0.1, 0.1, 0.11, 0.55, 0.9, -1);
+    for (let i = 0; i < Math.round(5 + size * 0.6); i++) {
+      const a = r() * 6.283;
+      const v = size * r() * 0.8;
+      const c = 0.06 + r() * 0.07;
+      this.smoke.emit(px, py + size * 0.15, pz, Math.cos(a) * v, size * (0.35 + r() * 0.75), Math.sin(a) * v, 3.5 + r() * 3 + size * 0.1, size * 0.45, size * (1.7 + r() * 0.8), c, c, c * 1.05, 0.62, 0.85, -0.6);
+    }
+    // burning fragments on their own arcs
+    for (let i = 0; i < Math.min(26, 4 + size * 0.7); i++) {
+      const a = r() * 6.283;
+      const v = size * (1.2 + r() * 2);
+      this.fire.emit(px, py, pz, Math.cos(a) * v, size * (0.4 + r() * 1.9), Math.sin(a) * v, 0.7 + r() * 1.1, 0.35 + size * 0.018, 0.15, 3, 1.9, 0.7, 0.95, 0.5, 9.8);
+    }
+    if (sea) {
+      // a white column that stands for a moment and falls back
+      for (let i = 0; i < Math.round(6 + size * 0.7); i++) {
+        const o = size * 0.22;
+        this.smoke.emit(px + (r() - 0.5) * o, g + 1, pz + (r() - 0.5) * o, (r() - 0.5) * size * 0.35, size * (0.7 + r() * 1.7), (r() - 0.5) * size * 0.35, 1.8 + r() * 1.6, size * 0.2, size * 0.75, 1.05, 1.08, 1.1, 0.75, 0.35, 11);
+      }
+      for (let i = 0; i < 12; i++) { const a = (i / 12) * 6.283; this.smoke.emit(px, g + 0.8, pz, Math.cos(a) * size * 1.3, 0.6, Math.sin(a) * size * 1.3, 1.7, size * 0.2, size * 0.8, 1, 1.03, 1.05, 0.5, 1.5); }
+    } else if (low && size > 5) {
+      // earth thrown up in spikes, and a skirt of dust running out along the ground
+      const d = this.dust;
+      for (let i = 0; i < Math.round(4 + size * 0.4); i++) this.smoke.emit(px, g + 1, pz, (r() - 0.5) * size * 0.9, size * (0.5 + r() * 1.1), (r() - 0.5) * size * 0.9, 1.4 + r() * 1.4, size * 0.16, size * 0.55, d[0] * 0.5, d[1] * 0.5, d[2] * 0.5, 0.85, 0.5, 9.8);
+      const m = Math.round(8 + size * 0.35);
+      for (let i = 0; i < m; i++) { const a = (i / m) * 6.283 + r() * 0.3; const v = size * (1.1 + r() * 0.8); this.smoke.emit(px, g + 1.2, pz, Math.cos(a) * v, 0.8 + r() * 1.6, Math.sin(a) * v, 3.5 + r() * 3.5, size * 0.25, size * (0.9 + r() * 0.6), d[0], d[1], d[2], 0.42, 1.25); }
     }
     this.audio.explosion(point, size);
     this.events.emit({ type: 'explosion', point: point.clone(), size });

@@ -7,6 +7,7 @@ import type { MapDef } from '../data/maps/types';
 import { yieldToMain } from '../core/math';
 import type { TimeOfDay } from '../core/Settings';
 import type { Attacker } from '../weapons/types';
+import { smokeLight } from '../render/Particles';
 import type { QualityPreset } from '../render/quality';
 import type { FlightEnv, SurfaceInfo } from '../flight/FlightModel';
 import { Airstrip } from './Airstrip';
@@ -31,6 +32,7 @@ const _u = new Vector3();
 const _fwd = new Vector3();
 const _loc = { u: 0, v: 0 };
 const _dust = new Color(0x9a6f42);
+const _dustC = new Color();
 
 export const TERRAIN_RES = 1281;
 
@@ -100,6 +102,12 @@ export class World implements FlightEnv {
         new MeshStandardMaterial({ color: map.groundPlane.color, roughness: 1, metalness: 0 }),
       );
       g.position.y = map.groundPlane.y - 0.35;
+      // only outside the terrain: canyon floors and hollows lie lower than this
+      const half = heightmap.half - 4;
+      (g.material as MeshStandardMaterial).onBeforeCompile = (sh) => {
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGp = (modelMatrix * vec4(position, 1.0)).xz;');
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vGp;').replace('void main() {', `void main() {\nif (max(abs(vGp.x), abs(vGp.y)) < ${half.toFixed(1)}) discard;`);
+      };
       g.frustumCulled = false;
       this.ground = g;
       scene.add(g);
@@ -167,6 +175,13 @@ export class World implements FlightEnv {
     this.buildClouds(this.quality.clouds);
     siteUniforms.uNight.value = { day: 0, dawn: 0.7, sunset: 0.85, storm: 0.55 }[tod];
     this.sky.apply(p);
+    // smoke, dust and spray take the light of the day: warm at dusk, dull under a storm
+    const sc = _dustC.set(p.sunColor);
+    const k = Math.min(1, p.sunIntensity / 3.8);
+    smokeLight.uSunC.value.set(sc.r, sc.g, sc.b).multiplyScalar(0.78 * k);
+    sc.set(p.horizon);
+    smokeLight.uShade.value.set(sc.r, sc.g, sc.b).multiplyScalar(0.62);
+    smokeLight.uSunD.value.copy(this.sky.sunDir);
     this.sun.color.set(p.sunColor);
     this.sun.intensity = p.sunIntensity;
     this.scene.environmentIntensity = this.flashBase = p.envIntensity;
@@ -272,6 +287,8 @@ export class World implements FlightEnv {
     return out;
   }
 
+  get seaLevel(): number { return this.map.seaLevel; }
+
   obstacle(a: Vector3, b: Vector3, out: ObstacleHit): boolean {
     return this.structures.segment(a, b, out);
   }
@@ -308,7 +325,7 @@ export class World implements FlightEnv {
       this.ground.position.z = Math.round(cp.z / 200) * 200;
     }
     this.terrain.update(cp);
-    this.vegetation?.update(cp);
+    this.vegetation?.update(camera);
     siteUniforms.uSiteCam.value = cp;
 
     // fog follows the sky in the direction we're looking

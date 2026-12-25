@@ -5,7 +5,7 @@ module damage model, and a forgiving, fun feel. It is a fully static web app: no
 asset downloads. Terrain, aircraft, textures and audio are all generated in code, so the repository is
 self-contained and deploys straight to GitHub Pages.
 
-> **Status: version 1.0, all six phases complete.** 14 aircraft, three maps, AI pilots at five skill levels, Team Deathmatch from
+> **Status: version 1.0, all six phases complete.** 14 aircraft, five maps, AI pilots at five skill levels, Team Deathmatch from
 > 1v1 to 10v10, a training range and free flight, weapons with a module damage model, loadouts, a minimap, full key rebinding,
 > procedural audio and music, and accessibility options. Everything is generated in code: no downloads, no backend.
 
@@ -115,17 +115,25 @@ Red airstrips, its own lighting (day and sunset), and a spawn point for the play
 
 | Map | Look | Flying |
 |---|---|---|
-| **Coral Archipelago** | Bright tropical islands over shallow turquoise water, a rugged volcano in the middle | Wide open sky, low-level island hopping |
-| **Sandstorm Basin** | A dune basin ringed by flat-topped mesas and broken highlands under dusty haze (no sea: a flat desert fills the world) | Visibility is short; canyons and mesas hide low-flying jets |
-| **Frostline Alps** | Snow-capped ridges up to 2,700 m, glacial valleys and frozen lakes, falling to icy sea at the edge | Valley airstrips and high passes: terrain-hugging attacks, or fly above the peaks |
+| **Coral Archipelago** | Tropical islands and reefs round a smoking volcano, a container port and fishing villages | Sea arches and stacks to thread, island hopping |
+| **Sandstorm Basin** | Mesas, canyons, an oil field, a refinery and desert towns, with dust storms on the move | Two canyon routes, one straight through the great mesa under a bridge |
+| **Frostline Alps** | Snowy peaks up to 2,700 m, a dam, valley towns and frozen lakes | The gorge from the great lake to the dam: under the viaduct, through the arch |
+| **Port Meridian** | A harbour city of towers and streets, docks, a factory district and a refinery under coastal hills | Between the towers, along the river, under the suspension bridge |
 
-Terrain is generated per map from a seed (`src/world/generators`: `archipelago`, `desert`, `alpine`), so a map is just a data file in
+Every map can be flown by day, at dawn, at sunset or in a storm.
+
+**Ground targets.** Buildings are solid and can be destroyed: hangars, fuel tanks (which set each other off), bridges, dams, factories, radars
+and ships at the quay. Each side has anti-aircraft guns and SAM sites. A SAM site needs its radar, and cannot see you below about 110 m:
+bomb the radar, or go in low. Warships are damaged by section (bow, midships, stern): guns fall silent, fires spread, and a ship hit hard
+enough amidships breaks in two.
+
+Terrain is generated per map from a seed (`src/world/generators`: `archipelago`, `desert`, `alpine`, `coast`), so a map is just a data file in
 `src/data/maps/` plus a generator kind. Adding a map: copy one of the map files, change the numbers (and the generator settings in
-`terrain`), and add it to `src/data/maps/index.ts`.
+`terrain`; landmarks in `features` and `sites`), and add it to `src/data/maps/index.ts`.
 
 ## Game modes, AI pilots and the minimap
 
-**Mission setup** (the start screen) has five modes, three maps (plus the Carrier Strike map), and per-mode options:
+**Mission setup** (the start screen) has five modes, four maps (plus the Carrier Strike map), and per-mode options:
 
 - **Team Deathmatch**: you and AI wingmen (Blue) against an AI team (Red), 1v1, 2v2, 3v3, 5v5 or 10v10. Pick a score limit (10 to 50
   kills), a time limit (none, 5, 10 or 15 minutes) and the AI skill. Only kills against the other team score (crashes do not).

@@ -152,7 +152,7 @@ export class Menus {
     el('span', 'a', word, 'AFTER');
     el('span', 'b', word, 'BURN');
     el('div', 'mm-streak', logo);
-    el('p', 'mm-tag', logo, 'MODERN JET COMBAT  ·  14 AIRCRAFT  ·  4 THEATRES  ·  NO DOWNLOADS');
+    el('p', 'mm-tag', logo, 'MODERN JET COMBAT  ·  14 AIRCRAFT  ·  5 THEATRES  ·  NO DOWNLOADS');
 
     const bottom = el('div', 'mm-bottom', o);
     const sum = this.summary();

@@ -48,7 +48,7 @@ export const COBALT: MapDef = {
     strata: 0.4,
     detailStrength: 0.55,
   },
-  water: { shallow: 0x2fd0c4, deep: 0x062c63, clarity: 14, waveStrength: 1.25 },
+  water: { shallow: 0x2fd0c4, deep: 0x0a2c4c, clarity: 14, waveStrength: 1.25 },
   lighting: {
     day: {
       sunAzimuth: 205,

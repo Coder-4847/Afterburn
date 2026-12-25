@@ -1,8 +1,9 @@
 import {
-  BoxGeometry, BufferGeometry, CanvasTexture, ConeGeometry, CylinderGeometry, ExtrudeGeometry, Group, Material, Matrix4, Mesh,
+  BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, ConeGeometry, CylinderGeometry, ExtrudeGeometry, Group, Material, Matrix4, Mesh,
   MeshStandardMaterial, PlaneGeometry, Quaternion, Shape, SphereGeometry, SRGBColorSpace, Vector3, Euler,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { KIT, Kit } from '../world/sites/kit';
 import type { Team } from '../weapons/types';
 
 export type ShipKind = 'carrier' | 'destroyer' | 'submarine';
@@ -93,6 +94,61 @@ function hullGeometry(L: number, B: number, height: number, bowFrac?: number): B
   return g;
 }
 
+/** Lofted hull: raked bow, flare above the waterline, transom stern, sheer rising forward. Deck height `h` amidships. */
+function loftHull(L: number, B: number, draft: number, h: number, sheer: number, flare: number): BufferGeometry {
+  const N = 26;
+  const pos: number[] = [];
+  const ring = (i: number): [number, number, number][] => {
+    const t = i / N; // 0 stern .. 1 bow
+    const k = t < 0.62 ? 0.88 + 0.12 * Math.min(1, t / 0.2) : Math.pow(Math.max(0, 1 - ((t - 0.62) / 0.38) ** 2.1), 0.85);
+    const top = h + sheer * Math.max(0, (t - 0.55) / 0.45) ** 2;
+    const rake = (y: number): number => (t > 0.8 ? ((y + draft) / (h + draft)) * L * 0.06 * ((t - 0.8) / 0.2) : 0);
+    const x = -L / 2 + t * L * 0.94;
+    const hb = (B / 2) * k;
+    const wl = hb * (t > 0.6 ? 1 - flare * ((t - 0.6) / 0.4) : 0.97);
+    const q: [number, number, number][] = [];
+    for (const [y, w] of [[top, hb], [h * 0.45, wl * 0.6 + hb * 0.4], [0, wl], [-draft * 0.6, wl * 0.86], [-draft, wl * 0.3]] as const) q.push([x + rake(y), y, w]);
+    return [...q, ...q.slice().reverse().map(([a, b, c]) => [a, b, -c] as [number, number, number])];
+  };
+  const push = (a: number[], b: number[], c: number[]): void => void pos.push(...a, ...b, ...c);
+  for (let i = 0; i < N; i++) {
+    const a = ring(i);
+    const b = ring(i + 1);
+    for (let j = 0; j < a.length; j++) {
+      const m = (j + 1) % a.length;
+      push(a[j], a[m], b[j]);
+      push(b[j], a[m], b[m]);
+    }
+  }
+  const s = ring(0);
+  for (let j = 1; j < s.length - 1; j++) push(s[0], s[j + 1], s[j]);
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('uv', new BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Fire-blackened, torn plating over a wrecked third of a ship. */
+export function shipWreckage(kind: ShipKind, section: number): Mesh {
+  const d = SHIP_DIMS[kind];
+  const k = new Kit(section * 7 + kind.length);
+  const y = kind === 'carrier' ? d.top : kind === 'destroyer' ? 9 : 2;
+  const w = d.length * 0.2;
+  const b = d.beam * (kind === 'carrier' ? 0.6 : 0.8);
+  k.cyl(0x0e0c0b, w * 0.42, w * 0.34, 0.5, 0, 0, 0, 11);
+  for (let i = 0; i < 16; i++) {
+    const x = (k.rnd() - 0.5) * w;
+    const z = (k.rnd() - 0.5) * b;
+    k.add(new BoxGeometry(3 + k.rnd() * w * 0.16, 0.4, 2 + k.rnd() * b * 0.22), i % 3 ? 0x1c1917 : 0x3b2a22, x, 0.8 + k.rnd() * 3, z, 0, k.rnd() * 1.6 - 0.8, k.rnd() * 3, k.rnd() * 1.4 - 0.7);
+  }
+  for (let i = 0; i < 9; i++) { const x = (k.rnd() - 0.5) * w; const z = (k.rnd() - 0.5) * b; k.bar(0x26201d, [x, 0, z], [x + (k.rnd() - 0.5) * 12, 3 + k.rnd() * 8, z + (k.rnd() - 0.5) * 8], 0.45); }
+  const m = new Mesh(k.build(), new MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }));
+  m.position.set(d.length * [0.31, 0, -0.31][section], y, 0);
+  m.castShadow = true;
+  return m;
+}
+
 let deckTexture: CanvasTexture | null = null;
 function carrierDeckTexture(): CanvasTexture {
   if (deckTexture) return deckTexture;
@@ -156,8 +212,8 @@ export function buildShip(kind: ShipKind, team: Team, teamHex: number): Group {
 
   if (kind === 'carrier') {
     // hull: below-water red boot topping, grey sides, then the overhanging flight deck
-    b.add(M.boot, hullGeometry(L * 0.96, B * 0.9, d.draft, 0.25), 0, -d.draft, 0);
-    b.add(M.hull, hullGeometry(L * 0.98, B * 0.94, 14, 0.24), 0, 0, 0);
+    b.add(M.hull, loftHull(L * 0.98, B * 0.72, d.draft, 15.2, 0, 0.45));
+    b.add(M.boot, loftHull(L * 0.972, B * 0.715, d.draft * 0.98, 0.7, 0, 0.45));
     b.add(M.dark, hullGeometry(L * 0.97, B * 0.98, 1.6, 0.2), 0, 14, 0);
     // flight deck with markings: one textured slab, slightly larger than the hull
     const deck = new Mesh(new PlaneGeometry(L * 0.95, B * 0.88), new MeshStandardMaterial({ map: carrierDeckTexture(), roughness: 0.9, metalness: 0.05 }));
@@ -195,12 +251,16 @@ export function buildShip(kind: ShipKind, team: Team, teamHex: number): Group {
       b.box(M.dark, 3.4, 0.5, 0.5, x + 1.8, d.top - 2.3, z);
     }
     // parked aircraft on the port side, bow and stern (low detail)
-    const park = (x: number, z: number, h: number): void => {
-      b.box(M.light, 15, 1.1, 2.4, x, d.top + 1.2, z, h);
-      b.box(M.light, 3.4, 0.35, 11, x - 1.4, d.top + 1.2, z, h);
-      b.box(M.dark, 2.6, 2.6, 0.5, x - 6, d.top + 2.2, z, h);
-      b.box(M.glass, 3, 0.9, 1.4, x + 3, d.top + 1.9, z, h);
-    };
+    const jet = new Kit(3);
+    KIT.find((q) => q.id === 'parked')!.make(jet);
+    const jetGeo = jet.build();
+    const jetMat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 });
+    const park = (x: number, z: number, h: number): void => b.add(jetMat, jetGeo, x, d.top + 0.1, z, 0, h, 0);
+    // jet-blast deflectors, deck-edge antennas, a bigger mast
+    for (const z of [-9, 9]) b.box(M.light, 1, 0.3, 11, L * 0.2, d.top + 0.25, z);
+    for (let i = 0; i < 10; i++) b.cyl(M.light, 0.15, 0.15, 7, -L * 0.4 + i * 32, d.top - 1, -B * 0.5, 5);
+    b.box(M.light, 0.6, 5, 8, ix - 5, d.top + 27, iz);
+    b.box(M.light, 7, 4, 0.5, ix + 12, d.top + 20, iz - 5.2);
     // (the stern lane, where the player spawns and lands, and the centre line stay clear)
     for (let i = 0; i < 5; i++) park(-L * 0.3 + i * 30, -B * 0.37, 0.12 + (i % 3) * 0.04);
     for (let i = 0; i < 3; i++) park(L * 0.16 + i * 26, -B * 0.37, 0.1);
@@ -211,9 +271,24 @@ export function buildShip(kind: ShipKind, team: Team, teamHex: number): Group {
   }
 
   if (kind === 'destroyer') {
-    b.add(M.boot, hullGeometry(L * 0.97, B * 0.88, d.draft, 0.3), 0, -d.draft, 0);
-    b.add(M.hull, hullGeometry(L, B, 9, 0.3), 0, 0, 0);
-    b.add(M.dark, hullGeometry(L * 0.98, B * 0.96, 0.8, 0.3), 0, 9, 0);
+    b.add(M.hull, loftHull(L, B, d.draft, 9.4, 3.4, 0.5));
+    b.add(M.boot, loftHull(L * 0.99, B * 0.985, d.draft * 0.99, 0.8, 0, 0.5));
+    // bulwarks, boats, funnels' exhausts, whip aerials and the flat faces of the radar
+    for (const z of [-1, 1]) {
+      b.box(M.light, 7, 1.6, 2.2, -8, 11.4, z * 8.2);
+      b.box(M.dark, 9, 0.3, 0.3, -8, 14, z * 8.4);
+      b.box(M.hull, 6, 3, 2.4, -34, 11, z * 6.6);
+      b.add(M.dark, new CylinderGeometry(0.35, 0.35, 5, 8), -34, 13.2, z * 6.6, 0, 0, Math.PI / 2);
+      b.box(M.light, 5, 4.6, 0.3, 13, 19.5, z * 6.2);
+      for (let i = 0; i < 9; i++) b.box(M.light, 0.15, 1.1, 0.15, -68 + i * 7, 10.2, z * 8.6);
+      b.box(M.light, 58, 0.12, 0.12, -40, 10.7, z * 8.6);
+      b.cyl(M.light, 0.1, 0.1, 9, -20, 21, z * 4, 5);
+    }
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) b.box(M.light, 1.9, 0.3, 1.5, 18.4 + i * 2.4, 10.1, -3.2 + j * 2.1);
+    b.box(M.hull, 18, 6.4, 13, -46, 12.4, 0);
+    b.box(M.dark, 0.3, 5, 9, -55.1, 12.2, 0);
+    b.box(M.light, 5, 0.4, 5, 6, 27, 0);
+    b.box(M.light, 0.4, 3, 6.5, 7.5, 30, 0);
     // superstructure: stepped blocks, bridge, mast, funnels
     b.box(M.hull, 44, 7, 14, 5, 12.5, 0);
     b.box(M.hull, 26, 6, 12, 8, 19, 0);
