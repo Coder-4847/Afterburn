@@ -1,6 +1,7 @@
 import type { MapDef } from '../../data/maps/types';
 import { makeAlpineHeight } from './alpine';
 import { makeArchipelagoHeight } from './archipelago';
+import { makeCoastHeight } from './coast';
 import { makeDesertHeight } from './desert';
 
 export type HeightFn = (x: number, z: number) => number;
@@ -25,6 +26,8 @@ function generate(map: MapDef): HeightFn {
       return makeArchipelagoHeight(map);
     case 'desert':
       return makeDesertHeight(map);
+    case 'coast':
+      return makeCoastHeight(map);
     case 'alpine':
       return makeAlpineHeight(map);
   }

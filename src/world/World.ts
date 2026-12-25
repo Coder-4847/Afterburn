@@ -1,19 +1,24 @@
 import {
-  DirectionalLight, FogExp2, Mesh, MeshStandardMaterial, PCFShadowMap, PlaneGeometry, PMREMGenerator, PerspectiveCamera, Scene, SphereGeometry,
-  Vector3, type Texture, type WebGLRenderer, type WebGLRenderTarget,
+  Color, DirectionalLight, FogExp2, Mesh, MeshStandardMaterial, PCFShadowMap, PlaneGeometry, PMREMGenerator, PerspectiveCamera, Scene, SphereGeometry,
+  Vector3, type Texture, type Vector4, type WebGLRenderer, type WebGLRenderTarget,
 } from 'three';
+import { lightingFor } from '../data/maps/lighting';
 import type { MapDef } from '../data/maps/types';
 import { yieldToMain } from '../core/math';
 import type { TimeOfDay } from '../core/Settings';
 import type { QualityPreset } from '../render/quality';
 import type { FlightEnv, SurfaceInfo } from '../flight/FlightModel';
 import { Airstrip } from './Airstrip';
+import { CloudField } from './CloudField';
 import { Clouds } from './Clouds';
 import { Heightmap } from './Heightmap';
 import { makeNoiseTexture } from './NoiseTexture';
 import { Sky, fogColorFor, makeSkyUniforms } from './Sky';
 import { Terrain } from './Terrain';
+import { Vegetation } from './Vegetation';
 import { Water } from './Water';
+import { Weather } from './Weather';
+import { installHaze } from './haze';
 
 const _up = new Vector3(0, 1, 0);
 const _c = new Vector3();
@@ -21,6 +26,7 @@ const _r = new Vector3();
 const _u = new Vector3();
 const _fwd = new Vector3();
 const _loc = { u: 0, v: 0 };
+const _dust = new Color(0x9a6f42);
 
 export const TERRAIN_RES = 1281;
 
@@ -39,6 +45,8 @@ export interface Deck {
   active: boolean;
 }
 
+installHaze();
+
 export class World implements FlightEnv {
   readonly scene = new Scene();
   readonly sun = new DirectionalLight(0xffffff, 3);
@@ -52,6 +60,10 @@ export class World implements FlightEnv {
   private fogExposure = 1;
   private clouds: Clouds | null = null;
   private cloudCount = -1;
+  readonly weather: Weather;
+  readonly vegetation: Vegetation | null = null;
+  private coverage = 0.3;
+  private flashBase = 1;
   /** False when the HDR post chain is active (fog is then mixed before tone mapping). */
   fogToneMapped = true;
   /** Extra fog density from being inside a cloud. */
@@ -70,7 +82,9 @@ export class World implements FlightEnv {
     private renderer: WebGLRenderer,
     private quality: QualityPreset,
     private noise: Texture,
+    readonly field: CloudField,
   ) {
+    this.weather = new Weather(this.scene, map, noise);
     const scene = this.scene;
     scene.fog = this.fog;
     scene.add(terrain.group, water.mesh, sky.mesh);
@@ -89,6 +103,10 @@ export class World implements FlightEnv {
       const s = new Airstrip(a, (x, z) => heightmap.sample(x, z), map.seaLevel);
       this.airstrips.push(s);
       scene.add(s.group);
+    }
+    if (map.flora) {
+      this.vegetation = new Vegetation(map, heightmap, quality);
+      scene.add(this.vegetation.group);
     }
     this.sun.castShadow = quality.shadows;
     scene.add(this.sun, this.sun.target);
@@ -113,11 +131,12 @@ export class World implements FlightEnv {
     const tex = hm.buildTextures();
     const noise = makeNoiseTexture(256, map.seed);
     const sky = new Sky(makeSkyUniforms());
-    const water = new Water(map, tex, noise, sky.uniforms);
-    const terrain = new Terrain(hm, map, tex, noise, quality);
+    const field = new CloudField(map, sky.uniforms);
+    const water = new Water(map, tex, noise, sky.uniforms, field);
+    const terrain = new Terrain(hm, map, tex, noise, quality, field);
     onProgress(0.9, 'Building scene');
     await yieldToMain();
-    const w = new World(map, hm, terrain, water, sky, renderer, quality, noise);
+    const w = new World(map, hm, terrain, water, sky, renderer, quality, noise, field);
     w.setQuality(quality);
     w.setTimeOfDay(tod);
     onProgress(1, 'Ready');
@@ -127,11 +146,20 @@ export class World implements FlightEnv {
   /** Switch between the map's lighting presets and re-bake the sky reflection. */
   setTimeOfDay(tod: TimeOfDay): void {
     this.lightingKey = tod;
-    const p = this.map.lighting[tod];
+    const p = lightingFor(this.map, tod);
+    const w = p.weather!;
+    const daylight = p.sunIntensity / 3.8;
+    this.coverage = w.coverage;
+    this.field.setWeather(w, daylight);
+    this.field.uniforms.uFogD.value = p.fogDensity;
+    this.weather.set(w, Math.min(1, daylight * 1.1 + 0.12));
+    this.water.setSea(w.sea);
+    this.cloudCount = -1;
+    this.buildClouds(this.quality.clouds);
     this.sky.apply(p);
     this.sun.color.set(p.sunColor);
     this.sun.intensity = p.sunIntensity;
-    this.scene.environmentIntensity = p.envIntensity;
+    this.scene.environmentIntensity = this.flashBase = p.envIntensity;
     this.renderer.toneMappingExposure = p.exposure;
     this.fogBase = p.fogDensity;
     this.fogExposure = p.exposure;
@@ -145,19 +173,22 @@ export class World implements FlightEnv {
   }
 
   private buildClouds(count: number): void {
+    const volume = this.quality.cloudSteps > 0 && this.quality.post;
+    this.scene.userData.cloudField = volume ? this.field : null;
+    if (volume) count = 0;
     if (count === this.cloudCount) return;
     this.cloudCount = count;
     if (this.clouds) {
       this.scene.remove(this.clouds.mesh);
       this.clouds.dispose();
     }
-    this.clouds = new Clouds(this.map, this.sky.uniforms, count);
+    this.clouds = new Clouds(this.map, this.sky.uniforms, Math.round(count * (0.6 + this.coverage)), this.coverage);
     this.scene.add(this.clouds.mesh);
   }
 
   /** 0..1 how deep inside cloud the camera is. */
   get cloudInside(): number {
-    return this.clouds?.inside ?? 0;
+    return this.scene.userData.cloudField ? this.field.inside : this.clouds?.inside ?? 0;
   }
 
   setQuality(q: QualityPreset): void {
@@ -165,6 +196,7 @@ export class World implements FlightEnv {
     this.quality = q;
     this.buildClouds(q.clouds);
     this.terrain.setQuality(q);
+    this.vegetation?.setQuality(q);
     this.water.setDetail(q.waterDetail);
     this.fog.density = this.fogBase * q.fogScale + this.cloudFog;
 
@@ -249,6 +281,7 @@ export class World implements FlightEnv {
       this.ground.position.z = Math.round(cp.z / 200) * 200;
     }
     this.terrain.update(cp);
+    this.vegetation?.update(cp);
 
     // fog follows the sky in the direction we're looking
     camera.getWorldDirection(_fwd);
@@ -256,7 +289,18 @@ export class World implements FlightEnv {
     if (_fwd.lengthSq() > 1e-6) _fwd.normalize();
     fogColorFor(this.sky.uniforms, _fwd, this.fogExposure, this.fog.color, this.fogToneMapped);
     this.clouds?.update(dt, cp);
-    this.cloudFog += (this.cloudInside * 0.0042 - this.cloudFog) * Math.min(1, dt * 4);
+    this.field.update(dt, cp);
+    this.weather.update(dt, cp, (this.field.uniforms.uLayer.value as { x: number }).x);
+    const fl = this.weather.flash;
+    this.scene.environmentIntensity = this.flashBase * (1 + fl * 1.6);
+    const fa = this.weather.flashAt;
+    (this.field.uniforms.uFlash.value as Vector4).set(fa.x, fa.y, fa.z, fl * 9);
+    // inside a dust wall the air itself turns brown
+    if (this.weather.murk > 0.01) this.fog.color.lerp(_dust, Math.min(1, this.weather.murk * 1.3));
+    (this.field.uniforms.uFogCol.value as Vector3).set(this.fog.color.r, this.fog.color.g, this.fog.color.b);
+    // the volume clouds already hide what is behind them; the billboards need help from the fog
+    const cloudK = this.scene.userData.cloudField ? 0.0016 : 0.0042;
+    this.cloudFog += (this.cloudInside * cloudK + this.weather.murk * 0.0034 - this.cloudFog) * Math.min(1, dt * 4);
     this.fog.density = this.fogBase * this.quality.fogScale + this.cloudFog;
 
     if (this.quality.shadows) this.updateShadow(focus);
@@ -282,6 +326,9 @@ export class World implements FlightEnv {
 
   /** Free everything on the GPU (used when switching maps). */
   dispose(): void {
+    this.weather.clear();
+    this.vegetation?.dispose();
+    this.field.dispose();
     this.scene.traverse((o) => {
       const m = o as Mesh;
       m.geometry?.dispose();

@@ -1,15 +1,19 @@
 import {
-  ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, NoColorSpace, RedFormat, RGFormat, UnsignedByteType,
+  ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, NoColorSpace, RedFormat, RGBAFormat, RGFormat, UnsignedByteType,
 } from 'three';
 import type { MapDef } from '../data/maps/types';
 import { clamp, yieldToMain } from '../core/math';
+import { applyFeatures, erode } from './features';
 import { makeHeightFn } from './generators';
+import { Simplex2 } from './noise';
 
 export interface TerrainTextures {
   /** R16F: height in metres. */
   height: DataTexture;
   /** RG8: world normal xz components, encoded 0..1. */
   normal: DataTexture;
+  /** RGBA8: woodland, water-worn ground, built-up ground, spare. */
+  cover: DataTexture;
   /** uv = (worldXZ + size/2) / size * scale + offset  (aligns texel centres with grid vertices) */
   uvScale: number;
   uvOffset: number;
@@ -23,6 +27,8 @@ export class Heightmap {
   readonly cell: number;
   readonly half: number;
   readonly data: Float32Array;
+  /** Woodland density, water wear and built-up ground per vertex, 0..255 each (4 bytes, the last one spare). */
+  readonly cover: Uint8Array;
   min = Infinity;
   max = -Infinity;
 
@@ -30,6 +36,7 @@ export class Heightmap {
     this.cell = size / (res - 1);
     this.half = size / 2;
     this.data = new Float32Array(res * res);
+    this.cover = new Uint8Array(res * res * 4);
   }
 
   /** Generate in time-sliced batches so the loading bar can animate. */
@@ -45,14 +52,107 @@ export class Heightmap {
         for (let i = 0; i < res; i++) {
           const h = fn(-hm.half + i * hm.cell, z);
           hm.data[row + i] = h;
-          if (h < hm.min) hm.min = h;
-          if (h > hm.max) hm.max = h;
         }
       }
-      onProgress?.(j1 / res);
+      onProgress?.((j1 / res) * 0.7);
       await yieldToMain();
     }
+    let flow: Float32Array | null = null;
+    if (map.erosion) {
+      const strips = map.airstrips;
+      const keep = (x: number, z: number): boolean => {
+        for (const a of strips) if (Math.abs(x - a.x) < a.length * 0.75 + 200 && Math.abs(z - a.z) < a.length * 0.75 + 200) return false;
+        return true;
+      };
+      flow = await erode(hm, { ...map.erosion, minH: map.seaLevel + 1 }, keep, map.seed, async (p) => {
+        onProgress?.(0.7 + p * 0.22);
+        await yieldToMain();
+      });
+    }
+    if (map.features) applyFeatures(hm, map.features, map.seed);
+    for (const h of hm.data) {
+      if (h < hm.min) hm.min = h;
+      if (h > hm.max) hm.max = h;
+    }
+    onProgress?.(0.95);
+    await yieldToMain();
+    hm.paintCover(map, flow);
     return hm;
+  }
+
+  /** Decide where woods grow and where water has worn the ground. Buildings add their own patches afterwards (see `pave`). */
+  private paintCover(map: MapDef, flow: Float32Array | null): void {
+    const { data, res, cell, cover } = this;
+    const fl = map.flora;
+    const n = new Simplex2(map.seed + 301);
+    const inv = 1 / (2 * cell);
+    const strips = map.airstrips;
+    for (let j = 1; j < res - 1; j++) {
+      const z = -this.half + j * cell;
+      for (let i = 1; i < res - 1; i++) {
+        const k = j * res + i;
+        const h = data[k];
+        if (flow) cover[k * 4 + 1] = Math.min(255, Math.sqrt(flow[k]) * 34);
+        if (!fl || h < map.seaLevel + 3.5 || h > fl.treeLine) continue;
+        const gx = (data[k + 1] - data[k - 1]) * inv;
+        const gz = (data[k + res] - data[k - res]) * inv;
+        const slope = 1 - 1 / Math.sqrt(1 + gx * gx + gz * gz);
+        if (slope > fl.maxSlope) continue;
+        const x = -this.half + i * cell;
+        const patch = 0.5 + 0.5 * n.fbm(x * 0.0009, z * 0.0009, 4);
+        let d = clamp((patch - (1 - fl.cover)) * 5, 0, 1) * clamp((fl.treeLine - h) / (fl.treeLine * 0.18 + 10), 0, 1) * clamp((fl.maxSlope - slope) * 14, 0, 1);
+        if (d <= 0) continue;
+        for (const a of strips) {
+          const ax = x - a.x;
+          const az = z - a.z;
+          if (ax * ax + az * az > 2.6e6) continue;
+          const dx = Math.sin((a.heading * Math.PI) / 180);
+          const dz = -Math.cos((a.heading * Math.PI) / 180);
+          if (Math.abs(ax * dx + az * dz) < a.length * 0.5 + 900 && Math.abs(-ax * dz + az * dx) < 420) d = 0;
+        }
+        cover[k * 4] = d * 255;
+      }
+    }
+  }
+
+  /** Mark built-up ground: no woods there, and the terrain shader draws yards and hard standing instead of grass. */
+  pave(x: number, z: number, r: number, amount: number, clear = r + 25): void {
+    const R = Math.max(r, clear) + this.cell;
+    const i0 = Math.max(0, Math.floor((x - R + this.half) / this.cell));
+    const i1 = Math.min(this.res - 1, Math.ceil((x + R + this.half) / this.cell));
+    const j0 = Math.max(0, Math.floor((z - R + this.half) / this.cell));
+    const j1 = Math.min(this.res - 1, Math.ceil((z + R + this.half) / this.cell));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const d = Math.hypot(-this.half + i * this.cell - x, -this.half + j * this.cell - z);
+      const k = (j * this.res + i) * 4;
+      if (d < clear) this.cover[k] = 0;
+      const a = clamp((r + this.cell * 0.7 - d) / (this.cell * 1.4), 0, 1) * amount * 255;
+      if (a > this.cover[k + 2]) this.cover[k + 2] = a;
+    }
+  }
+
+  /** Woodland density 0..1 at a world point (nearest vertex). */
+  woods(x: number, z: number): number {
+    const i = Math.round((x + this.half) / this.cell);
+    const j = Math.round((z + this.half) / this.cell);
+    if (i < 0 || j < 0 || i >= this.res || j >= this.res) return 0;
+    return this.cover[(j * this.res + i) * 4] / 255;
+  }
+
+  /** How built-up the ground is, 0..1. */
+  built(x: number, z: number): number {
+    const i = Math.round((x + this.half) / this.cell);
+    const j = Math.round((z + this.half) / this.cell);
+    if (i < 0 || j < 0 || i >= this.res || j >= this.res) return 0;
+    return this.cover[(j * this.res + i) * 4 + 2] / 255;
+  }
+
+  /** 1 - normal.y at a world point. */
+  slope(x: number, z: number): number {
+    const c = this.cell;
+    const gx = (this.sample(x + c, z) - this.sample(x - c, z)) / (2 * c);
+    const gz = (this.sample(x, z + c) - this.sample(x, z - c)) / (2 * c);
+    return 1 - 1 / Math.sqrt(1 + gx * gx + gz * gz);
   }
 
   at(i: number, j: number): number {
@@ -97,7 +197,8 @@ export class Heightmap {
     }
     const height = new DataTexture(hData, n, n, RedFormat, HalfFloatType);
     const normal = new DataTexture(nData, n, n, RGFormat, UnsignedByteType);
-    for (const t of [height, normal]) {
+    const cover = new DataTexture(this.cover, n, n, RGBAFormat, UnsignedByteType);
+    for (const t of [height, normal, cover]) {
       t.minFilter = LinearFilter;
       t.magFilter = LinearFilter;
       t.wrapS = t.wrapT = ClampToEdgeWrapping;
@@ -105,6 +206,6 @@ export class Heightmap {
       t.colorSpace = NoColorSpace;
       t.needsUpdate = true;
     }
-    return { height, normal, uvScale: (n - 1) / n, uvOffset: 0.5 / n };
+    return { height, normal, cover, uvScale: (n - 1) / n, uvOffset: 0.5 / n };
   }
 }

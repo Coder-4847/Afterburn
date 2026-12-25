@@ -4,6 +4,7 @@ import {
 } from 'three';
 import type { MapDef } from '../data/maps/types';
 import type { QualityPreset } from '../render/quality';
+import type { CloudField } from './CloudField';
 import type { Heightmap, TerrainTextures } from './Heightmap';
 
 /** 16 x 16 chunks, each 64 cells wide at full resolution. LOD n samples every 2^n-th vertex. */
@@ -74,6 +75,7 @@ export class Terrain {
     private tex: TerrainTextures,
     noise: Texture,
     quality: QualityPreset,
+    clouds: CloudField,
   ) {
     this.quality = quality;
     this.cellsPerChunk = (hm.res - 1) / CHUNKS;
@@ -91,6 +93,14 @@ export class Terrain {
       uColRock: { value: new Color(p.rock) },
       uColSnow: { value: new Color(p.snow) },
       uColSeabed: { value: new Color(p.seabed) },
+      uCoverTex: { value: tex.cover },
+      uColSoil: { value: new Color(p.soil ?? p.sand).lerp(new Color(p.base), p.soil === undefined ? 0.55 : 0) },
+      uColForest: { value: new Color(p.forest ?? p.base).multiplyScalar(p.forest === undefined ? 0.55 : 1) },
+      uStrata: { value: p.strata ?? 0.25 },
+      uCloudSh: { value: clouds.shadow.tex },
+      uCloudOff: { value: clouds.shadow.off },
+      uCloudK: { value: clouds.shadow.scale },
+      uCloudS: clouds.shadow.strength,
       uSandTop: { value: p.sandTop },
       uSnowLine: { value: p.snowLine },
       uRockSlope: { value: p.rockSlope },
@@ -99,7 +109,7 @@ export class Terrain {
 
     this.material = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, metalness: 0 });
     this.material.onBeforeCompile = (s) => this.patch(s);
-    this.material.customProgramCacheKey = () => 'afterburn-terrain-v1';
+    this.material.customProgramCacheKey = () => 'afterburn-terrain-v2';
 
     for (let cz = 0; cz < CHUNKS; cz++) {
       for (let cx = 0; cx < CHUNKS; cx++) {
@@ -137,12 +147,14 @@ export class Terrain {
         '#include <common>',
         /* glsl */ `#include <common>
 varying vec3 vTWorld;
-uniform sampler2D uHeightTex, uNormalTex, uNoiseTex;
+uniform sampler2D uHeightTex, uNormalTex, uNoiseTex, uCoverTex, uCloudSh;
 uniform float uMapSize, uTexScale, uTexOffset;
-uniform vec3 uColBase, uColSand, uColRock, uColSnow, uColSeabed;
-uniform float uSandTop, uSnowLine, uRockSlope, uDetail;
-vec3 gTerrainNormal;`,
+uniform vec3 uColBase, uColSand, uColRock, uColSnow, uColSeabed, uColSoil, uColForest;
+uniform float uSandTop, uSnowLine, uRockSlope, uDetail, uStrata, uCloudK, uCloudS;
+uniform vec2 uCloudOff;
+vec3 gTerrainNormal; float gTRough;`,
       )
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gTRough;')
       .replace(
         '#include <color_fragment>',
         /* glsl */ `#include <color_fragment>
@@ -150,33 +162,79 @@ vec3 gTerrainNormal;`,
   vec2 tuv = (vTWorld.xz + uMapSize * 0.5) / uMapSize * uTexScale + uTexOffset;
   float th = texture2D(uHeightTex, tuv).r;
   vec2 tn = texture2D(uNormalTex, tuv).rg * 2.0 - 1.0;
+  vec4 cov = texture2D(uCoverTex, tuv);
   vec3 wn = vec3(tn.x, sqrt(max(0.0, 1.0 - dot(tn, tn))), tn.y);
-
-  vec4 nA = texture2D(uNoiseTex, vTWorld.xz * 0.00045);
-  vec4 nB = texture2D(uNoiseTex, vTWorld.xz * 0.0031);
-  vec4 nC = texture2D(uNoiseTex, vTWorld.xz * 0.019);
-  vec4 nD = texture2D(uNoiseTex, vTWorld.xz * 0.11);
-
-  float dist = distance(vTWorld, cameraPosition);
-  float dFade = 1.0 - smoothstep(500.0, 3500.0, dist);
-  // detail normals: two gradient scales, fade with distance
-  vec2 g = (nC.gb - 0.5) * 2.0 * 0.9 + (nD.gb - 0.5) * 2.0 * 0.55 * dFade;
-  wn = normalize(wn + vec3(g.x, 0.0, g.y) * uDetail * (0.55 + 0.45 * dFade));
-  gTerrainNormal = wn;
-
   float slope = 1.0 - wn.y;
+
+  // two turned copies of each scale hide the repeat of the noise tile
+  vec2 q = vTWorld.xz, q2 = mat2(0.8, -0.6, 0.6, 0.8) * q;
+  vec4 nA = texture2D(uNoiseTex, q * 0.00045);
+  vec4 nB = texture2D(uNoiseTex, q2 * 0.0031);
+  vec4 nC = texture2D(uNoiseTex, q * 0.019);
+  vec4 nD = texture2D(uNoiseTex, q2 * 0.113) * 0.55 + texture2D(uNoiseTex, q * 0.047 + 0.31) * 0.45;
+  vec4 nE = texture2D(uNoiseTex, q * 0.61);
+  float dist = distance(vTWorld, cameraPosition);
+  float fine = 1.0 - smoothstep(120.0, 700.0, dist);
+  float mid = 1.0 - smoothstep(250.0, 1900.0, dist);
+
+  // cliffs: noise projected from the side so faces do not smear, broken by horizontal beds of harder and softer rock
+  vec3 aw = pow(abs(wn), vec3(3.0)); aw /= aw.x + aw.y + aw.z;
+  vec3 p3 = vTWorld;
+  
+  vec2 sz = mat2(0.88, -0.47, 0.47, 0.88) * p3.zy, sx = mat2(0.88, 0.47, -0.47, 0.88) * p3.xy;
+  vec4 rk = (texture2D(uNoiseTex, sz * vec2(0.0143, 0.021)) * 0.5 + texture2D(uNoiseTex, p3.zy * vec2(0.0041, 0.0062)) * 0.5) * aw.x + (nC * 0.55 + nB * 0.45) * aw.y + (texture2D(uNoiseTex, sx * vec2(0.0143, 0.021)) * 0.5 + texture2D(uNoiseTex, p3.xy * vec2(0.0041, 0.0062)) * 0.5) * aw.z;
+  vec4 rk2 = (texture2D(uNoiseTex, sz * vec2(0.083, 0.12)) * 0.55 + texture2D(uNoiseTex, sz * 0.037) * 0.45) * aw.x + nD * aw.y + (texture2D(uNoiseTex, sx * vec2(0.083, 0.12)) * 0.55 + texture2D(uNoiseTex, sx * 0.037) * 0.45) * aw.z;
+  float bed = vTWorld.y + (nB.r - 0.5) * 26.0 + (rk.r - 0.5) * 7.0;
+  float band = texture2D(uNoiseTex, vec2(bed * 0.0085, 0.37)).r * 0.65 + texture2D(uNoiseTex, vec2(bed * 0.041, 0.71)).r * 0.35;
+  vec3 rock = uColRock * (0.5 + 0.55 * rk.r + 0.42 * rk2.a);
+  rock *= mix(1.0, 0.55 + 0.95 * band, uStrata);
+  rock = mix(rock, rock * vec3(1.16, 1.0, 0.84), smoothstep(0.45, 0.7, band) * uStrata);
+  float crack = smoothstep(0.62, 0.8, rk2.r * 0.5 + rk.a * 0.5);
+  rock *= 1.0 - 0.45 * crack * mid;
+  rock *= 0.82 + 0.36 * nB.a;
+
+  // grass or scrub in clumps, drier on high and worn ground
+  float clump = nC.a * 0.5 + nD.r * 0.5;
+  vec3 base = uColBase * (0.66 + 0.5 * nB.r + 0.28 * (clump - 0.5));
+  base = mix(base, uColBase * vec3(1.35, 1.12, 0.72), smoothstep(0.5, 0.75, nA.a * 0.6 + nB.a * 0.4) * 0.55);
+  base *= 1.0 + (nE.r - 0.5) * 0.75 * fine;
+  vec3 soil = uColSoil * (0.7 + 0.4 * nC.r + 0.3 * nD.a) * (1.0 + (nE.a - 0.5) * 0.7 * fine);
+  vec3 woods = uColForest * (0.55 + 0.9 * nD.r * mid + 0.55 * nC.r);
+
   float hv = th + (nA.r - 0.5) * 3.0 + (nB.r - 0.5) * 2.0;
   float sandW = 1.0 - smoothstep(uSandTop - 1.0, uSandTop + 1.5, hv);
-  float rockW = smoothstep(uRockSlope - 0.05, uRockSlope + 0.09, slope + (nB.a - 0.5) * 0.14);
-  float snowW = smoothstep(uSnowLine, uSnowLine + 90.0, th + (nB.r - 0.5) * 80.0) * (1.0 - smoothstep(0.30, 0.50, slope));
+  float rs = slope + (nB.a - 0.5) * 0.14 + (nD.r - 0.5) * 0.08 * mid;
+  float rockW = smoothstep(uRockSlope - 0.03, uRockSlope + 0.05, rs);
+  float soilW = smoothstep(uRockSlope - 0.17, uRockSlope - 0.05, rs) * 0.85;
+  soilW = max(soilW, smoothstep(0.42, 0.9, cov.g + (nC.a - 0.5) * 0.4) * 0.8);
+  // snow lies on what faces the sky, slides off the steeps and leaves blown ribs of rock on the ridges
+  float snowW = smoothstep(uSnowLine - 60.0, uSnowLine + 130.0, th + (nB.r - 0.5) * 190.0 + (nC.r - 0.5) * 60.0) * (1.0 - smoothstep(0.24, 0.42, slope + (rk.r - 0.5) * 0.22));
   float under = 1.0 - smoothstep(-2.0, 0.6, th);
 
-  vec3 col = uColBase * (0.72 + 0.55 * nB.r) * (0.9 + 0.2 * nC.a);
-  col = mix(col, uColSand * (0.88 + 0.22 * nC.r), sandW);
-  col = mix(col, uColRock * (0.62 + 0.7 * nC.r) * (0.85 + 0.3 * nD.a), rockW);
-  col = mix(col, uColSnow, snowW);
+  vec3 col = mix(base, soil, soilW);
+  col = mix(col, woods, smoothstep(0.1, 0.5, cov.r + (nD.a - 0.5) * 0.35 * mid) * 0.92);
+  // ripples in the sand, darker where the sea has just been
+  float rip = sin(dot(q, vec2(0.75, 0.42)) + nC.r * 14.0) * 0.5 + 0.5;
+  vec3 sand = uColSand * (0.84 + 0.2 * nC.r + 0.1 * nD.a) * (1.0 - 0.1 * rip * fine);
+  sand *= mix(0.68, 1.0, smoothstep(0.3, 2.2, th + (nC.r - 0.5)));
+  col = mix(col, sand, sandW);
+  col = mix(col, rock, rockW);
+  // yards, tracks and hard standing
+  vec3 yard = mix(uColSoil, vec3(0.30, 0.295, 0.28), 0.62) * (0.72 + 0.3 * nC.r + 0.28 * nD.r);
+  col = mix(col, yard, smoothstep(0.15, 0.75, cov.b + (nD.r - 0.5) * 0.3));
+  col = mix(col, uColSnow * (0.86 + 0.16 * nC.r), snowW);
   col = mix(col, uColSeabed * (0.8 + 0.3 * nC.r), under);
+  float sh = texture2D(uCloudSh, (vTWorld.xz + uCloudOff) * uCloudK).r * uCloudS;
+  col *= 1.0 - sh;
   diffuseColor.rgb = col;
+  gTRough = mix(0.95, 0.62, max(snowW, (1.0 - smoothstep(0.2, 1.6, th)) * step(0.0, th) * (1.0 - rockW)));
+
+  // bumps: broad ground swell, then stones, then cliff faces with their own sideways relief
+  vec2 g = (nC.gb - 0.5) * 1.8 + (nD.gb - 0.5) * 1.6 * mid + (nE.gb - 0.5) * 1.3 * fine;
+  vec3 gr = vec3(rk.g - 0.5, (rk.b - 0.5) * 0.7, rk.b - 0.5) * 2.3 + vec3(rk2.g - 0.5, 0.0, rk2.b - 0.5) * 2.2 * mid;
+  float amp = uDetail * (0.4 + 0.45 * mid) * (1.0 - 0.72 * snowW) * (1.0 - 0.6 * sandW);
+  wn = normalize(wn + mix(vec3(g.x, 0.0, g.y) * amp, gr * uDetail * (0.5 + 0.5 * mid), rockW));
+  gTerrainNormal = wn;
 }`,
       )
       .replace(

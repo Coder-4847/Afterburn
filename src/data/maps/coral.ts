@@ -36,6 +36,9 @@ export const CORAL: MapDef = {
     sandTop: 4.5,
     snowLine: 99999,
     rockSlope: 0.3,
+    soil: 0x6d5236,
+    forest: 0x1f4a1c,
+    strata: 0.35,
     detailStrength: 0.55,
   },
   water: { shallow: 0x3ee0cf, deep: 0x08407e, clarity: 15, waveStrength: 1.0 },
@@ -67,6 +70,8 @@ export const CORAL: MapDef = {
       exposure: 1.1,
     },
   },
+  erosion: { drops: 90000, strength: 0.9 },
+  flora: { kind: 'tropic', cover: 0.62, treeLine: 430, maxSlope: 0.3 },
   airstrips: [
     { id: 'blue-alpha', team: 'blue', name: 'Blue Alpha', x: -7000, z: 500, heading: 90, length: 1600, width: 48, elevation: 14 },
     { id: 'blue-bravo', team: 'blue', name: 'Blue Bravo', x: -5600, z: -5200, heading: 70, length: 1500, width: 48, elevation: 12 },

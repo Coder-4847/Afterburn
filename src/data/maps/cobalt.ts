@@ -43,6 +43,9 @@ export const COBALT: MapDef = {
     sandTop: 4.5,
     snowLine: 99999,
     rockSlope: 0.28,
+    soil: 0x66513a,
+    forest: 0x1d4319,
+    strata: 0.4,
     detailStrength: 0.55,
   },
   water: { shallow: 0x2fd0c4, deep: 0x062c63, clarity: 14, waveStrength: 1.25 },
@@ -74,6 +77,8 @@ export const COBALT: MapDef = {
       exposure: 1.1,
     },
   },
+  erosion: { drops: 90000, strength: 0.9 },
+  flora: { kind: 'tropic', cover: 0.55, treeLine: 260, maxSlope: 0.3 },
   airstrips: [
     { id: 'blue-airfield', team: 'blue', name: 'Blue Airfield', x: -9600, z: 3800, heading: 90, length: 1500, width: 48, elevation: 12 },
     { id: 'red-airfield', team: 'red', name: 'Red Airfield', x: 9600, z: -3800, heading: 270, length: 1500, width: 48, elevation: 12 },

@@ -59,7 +59,7 @@ export class GameRenderer {
     this.gl.setSize(w, h, false);
 
     // (re)build the post chain when the tier changes; just resize it otherwise
-    const key = this.quality.post ? `${this.quality.msaa}` : '';
+    const key = this.quality.post ? `${this.quality.msaa}|${this.quality.cloudSteps}|${this.quality.cloudDiv}` : '';
     if (key !== this.postKey) {
       this.post?.dispose();
       this.post = this.quality.post ? new PostFX(this.gl, w, h, pr, this.quality) : null;

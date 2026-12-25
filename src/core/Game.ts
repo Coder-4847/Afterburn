@@ -279,6 +279,7 @@ export class Game {
     const old = this.world;
     this.teardownSortie();
     this.world = await World.create(map, this.renderer.gl, this.quality, this.settings.value.timeOfDay, progress);
+    this.world.weather.onThunder = (at) => this.audio.explosion(at, 60);
     old?.dispose();
     this.smoke = new ParticleSystem(9000, false, true);
     this.fire = new ParticleSystem(3500, true, false);
@@ -337,6 +338,7 @@ export class Game {
     this.briefed = false;
     this.applySetting('difficulty', true);
     this.world.terrain.prewarm(this.rig.camera.position);
+    this.world.vegetation?.prewarm(this.rig.camera.position);
   }
 
   /** Apply a changed map / sortie setup: shows the loading panel, then returns to the ready screen. */

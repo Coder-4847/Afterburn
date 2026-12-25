@@ -440,7 +440,7 @@ export class Menus {
     this.slider(p, 'Resolution scale', 'resolutionScale', 0.5, 1.5, 0.05, (v) => Math.round(v * 100) + '%', 'Render resolution relative to the window');
     this.toggle(p, 'Adaptive resolution', 'adaptiveResolution', 'Lowers resolution automatically if the frame rate drops');
     this.slider(p, 'Field of view', 'fov', 55, 100, 1, (v) => Math.round(v) + '°');
-    this.select(p, 'Time of day', 'timeOfDay', [['day', 'Day'], ['sunset', 'Sunset']], () => this.cb.changed('timeOfDay'));
+    this.select(p, 'Time and weather', 'timeOfDay', [['dawn', 'Dawn'], ['day', 'Day'], ['sunset', 'Dusk'], ['storm', 'Storm']], () => this.cb.changed('timeOfDay'));
     this.toggle(p, 'Show FPS', 'showFps');
 
     el('div', 'section', p, 'Flight');

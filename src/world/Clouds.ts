@@ -73,7 +73,7 @@ export class Clouds {
   private lastCam = new Vector3(1e9, 0, 0);
   private mat: ShaderMaterial;
 
-  constructor(map: MapDef, sky: SkyUniforms, clusterBudget: number) {
+  constructor(map: MapDef, sky: SkyUniforms, clusterBudget: number, coverage?: number) {
     const def = map.clouds;
     const rnd = mulberry32(map.seed + 5);
     const noise = new Simplex2(map.seed + 77);
@@ -85,7 +85,7 @@ export class Clouds {
         const z = (rnd() * 2 - 1) * half;
         // coverage mask: clouds gather in patches
         const m = 0.5 + 0.5 * noise.fbm(x * 0.00028, z * 0.00028, 3);
-        if (m < 1 - def.coverage - 0.08 * rnd()) continue;
+        if (m < 1 - (coverage ?? def.coverage) - 0.08 * rnd()) continue;
         const radius = (300 + rnd() * 650) * def.scale;
         const base = def.base + rnd() * (def.top - def.base) * 0.45;
         const cl: Cluster = { x, y: base, z, radius, first: this.src.length, count: 0 };
