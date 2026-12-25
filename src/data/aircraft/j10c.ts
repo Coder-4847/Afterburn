@@ -30,8 +30,8 @@ export const J10C: AircraftDef = {
     length: L, shapeN: 2.6,
     // [z, half width, half height above, y centre, half height below, top exponent, bottom exponent, widest point above centre]
     sections: [
-      [0, 0, 0, -0.05, 0, 2.2], [m(0.5), 0.18, 0.18, -0.05, 0.18, 2.2], [m(1.8), 0.42, 0.4, -0.04, 0.38, 2.3, 2.8], [m(3.2), 0.6, 0.54, -0.02, 0.5, 2.5, 3.2, -0.03],
-      [m(4.8), 0.78, 0.64, 0, 0.6, 2.7, 3.4, -0.05], [m(6.5), 0.92, 0.72, 0, 0.66, 2.9, 3.6, -0.05], [m(8.5), 1.02, 0.78, 0, 0.7, 3.0, 3.6],
+      [0, 0, 0, -0.31, 0, 2.2], [m(0.5), 0.18, 0.18, -0.282, 0.18, 2.2], [m(1.8), 0.42, 0.4, -0.204, 0.38, 2.3, 2.8], [m(3.2), 0.6, 0.54, -0.118, 0.5, 2.5, 3.2, -0.03],
+      [m(4.8), 0.78, 0.64, -0.035, 0.6, 2.7, 3.4, -0.05], [m(6.5), 0.92, 0.742, 0, 0.66, 2.9, 3.6, -0.05], [m(8.5), 1.02, 0.814, 0, 0.7, 3.0, 3.6],
       [m(11.5), 1.0, 0.76, 0, 0.66, 3.0, 3.4], [m(14.0), 0.82, 0.64, 0, 0.58, 2.8], [1, 0.64, 0.56, 0, 0.52, 2.4],
     ],
     wing: { zRoot: m(6.9), rootChord: 5.4, tipChord: 1.2, span: 9.75, sweep: 4.1, thickness: 0.24, y: -0.3, dihedral: 0, xRoot: 0.9, flapSpan: 0.4, tipRail: true },
@@ -42,7 +42,7 @@ export const J10C: AircraftDef = {
     ],
     intakes: [{ x: 0, y: -0.95, zFrac: m(5.6), w: 1.4, h: 0.95, len: 3.8, n: 3.5, drop: -0.7, rake: 0.25 }],
     engines: 1, nozzleRadius: 0.58, canopyZ: m(3.1), canopyLen: 2.6, canopyW: 0.44, canopyH: 0.52,
-    features: { radome: 0.07, spine: [m(5.9), m(11.0), 0.42, 0.16], hook: 0.88 },
+    features: { radome: 0.103, radomeTint: 0.6, spine: [m(5.9), m(11.0), 0.42, 0.16], hook: 0.88 },
     details: [
       ...noseKit(1.6, 0.36),
       ...blades(6.0, 0.7, 6.6, -0.64),

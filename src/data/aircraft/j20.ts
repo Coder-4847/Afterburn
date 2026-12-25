@@ -30,8 +30,8 @@ export const J20: AircraftDef = {
     length: L, shapeN: 2.6,
     // [z, half width, half height above, y centre, half height below, top exponent, bottom exponent, widest point above centre]
     sections: [
-      [0, 0, 0, -0.05, 0, 1.8], [m(0.9), 0.3, 0.2, -0.06, 0.22, 1.7, 2.1, -0.05], [m(3.0), 0.75, 0.36, -0.05, 0.38, 1.5, 2.0, -0.08],
-      [m(5.2), 1.05, 0.46, -0.04, 0.44, 1.6, 2.2, -0.09], [m(7.5), 1.4, 0.54, 0, 0.5, 1.8, 2.5, -0.08], [m(10.5), 1.75, 0.56, 0, 0.52, 2.2, 3.0, -0.05],
+      [0, 0, 0, -0.13, 0, 1.8], [m(0.9), 0.3, 0.2, -0.125, 0.22, 1.7, 2.1, -0.05], [m(3.0), 0.75, 0.36, -0.083, 0.38, 1.5, 2.0, -0.08],
+      [m(5.2), 1.05, 0.46, -0.047, 0.44, 1.6, 2.2, -0.09], [m(7.5), 1.4, 0.54, 0, 0.5, 1.8, 2.5, -0.08], [m(10.5), 1.75, 0.56, 0, 0.52, 2.2, 3.0, -0.05],
       [m(14.0), 1.88, 0.54, 0, 0.5, 2.6, 3.2], [m(17.5), 1.7, 0.5, 0, 0.46, 2.6, 3.2], [1, 1.35, 0.44, 0, 0.4, 2.6, 3.0],
     ],
     pods: [
@@ -52,7 +52,7 @@ export const J20: AircraftDef = {
     intakes: [{ x: 1.25, y: -0.12, zFrac: m(7.0), w: 0.95, h: 1.15, len: 3.6, n: 3.4, toe: 0.2 }],
     engines: 2, engineSpacing: 1.05, nozzleRadius: 0.6, nozzleZ: m(19.6),
     canopyZ: m(3.5), canopyLen: 3.5, canopyW: 0.5, canopyH: 0.5,
-    features: { chines: true, radome: 0.07, bay: [m(7.8), m(13.5), 0.5], spine: [m(7.5), m(15), 0.5, 0.18], hook: 0.88, sting: false },
+    features: { chines: true, radome: 0.108, radomeTint: 0.86, bay: [m(7.8), m(13.5), 0.5], spine: [m(7.5), m(15), 0.5, 0.18], hook: 0.88, sting: false },
     details: [
       ...noseKit(1.8, 0.42),
       ...blades(9.0, 0.56, 9.8, -0.52),

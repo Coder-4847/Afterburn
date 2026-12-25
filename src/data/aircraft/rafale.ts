@@ -30,8 +30,8 @@ export const RAFALE: AircraftDef = {
     length: L, shapeN: 2.6,
     // [z, half width, half height above, y centre, half height below, top exponent, bottom exponent, widest point above centre]
     sections: [
-      [0, 0, 0, -0.05, 0, 2.1], [m(0.6), 0.2, 0.2, -0.05, 0.2], [m(1.8), 0.44, 0.42, -0.04, 0.4, 2.3, 2.7], [m(3.3), 0.62, 0.54, -0.02, 0.52, 2.5, 3.0],
-      [m(5.0), 0.78, 0.62, 0, 0.6, 2.8, 3.2], [m(7.0), 0.9, 0.68, 0, 0.6, 3.0, 3.4], [m(9.2), 0.94, 0.7, 0, 0.58, 3.0, 3.4],
+      [0, 0, 0, -0.29, 0, 2.1], [m(0.6), 0.2, 0.2, -0.259, 0.2], [m(1.8), 0.44, 0.42, -0.191, 0.4, 2.3, 2.7], [m(3.3), 0.62, 0.54, -0.106, 0.52, 2.5, 3.0],
+      [m(5.0), 0.78, 0.62, -0.026, 0.6, 2.8, 3.2], [m(7.0), 0.9, 0.7, 0, 0.6, 3.0, 3.4], [m(9.2), 0.94, 0.72, 0, 0.58, 3.0, 3.4],
       [m(11.5), 0.88, 0.66, 0, 0.54, 2.8, 3.2], [m(13.5), 0.8, 0.58, 0, 0.5, 2.6], [1, 0.72, 0.52, 0, 0.48, 2.4],
     ],
     pods: [
@@ -43,7 +43,7 @@ export const RAFALE: AircraftDef = {
     fins: [{ x: 0, zRoot: m(9.4), rootChord: 4.1, tipChord: 1.4, height: 2.4, sweep: 2.5, cant: 0, y: 0.6 }],
     intakes: [{ x: 0.98, y: -0.45, zFrac: m(5.2), w: 0.85, h: 1.0, len: 3.4, n: 2.8, toe: 0.25, ramp: true }],
     engines: 2, engineSpacing: 0.5, nozzleRadius: 0.5, canopyZ: m(3.3), canopyLen: 2.6, canopyW: 0.46, canopyH: 0.5,
-    features: { probe: 'L', radome: 0.07, spine: [m(6.0), m(10.5), 0.4, 0.15], hook: 0.88, sting: false },
+    features: { probe: 'L', radome: 0.085, radomeTint: 0.7, spine: [m(6.0), m(10.5), 0.4, 0.15], hook: 0.88, sting: false },
     details: [
       ...noseKit(1.6, 0.36),
       ...blades(6.0, 0.62, 6.4, -0.56),

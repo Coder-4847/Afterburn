@@ -159,6 +159,8 @@ export interface ModelFeatures {
   gun?: [number, number, number];
   /** Where the radome ends (fraction of the length). Default 0.1. */
   radome?: number;
+  /** Radome paint against the skin around it (1 = same shade). */
+  radomeTint?: number;
   /** Ventral weapons bay doors: z start / end (fractions) and half width (m). */
   bay?: [number, number, number];
   /** A second, raised dorsal fairing behind the canopy: [z0, z1, half width, height] (fractions, m). */

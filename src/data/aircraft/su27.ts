@@ -30,8 +30,8 @@ export const SU27: AircraftDef = {
     length: L, shapeN: 2.8,
     // [z, half width, half height above, y centre, half height below, top exponent, bottom exponent, widest point above centre]
     sections: [
-      [0, 0, 0, -0.05, 0, 2.2], [m(0.9), 0.3, 0.28, -0.05, 0.3, 2.3], [m(2.8), 0.66, 0.46, -0.04, 0.46, 2.5, 2.9, -0.04], [m(4.8), 0.95, 0.58, -0.02, 0.52, 2.7, 3.1, -0.04],
-      [m(7.0), 1.18, 0.66, 0, 0.5, 3.0, 3.4, 0], [m(9.5), 1.04, 0.68, 0.05, 0.5, 3.2, 3.6], [m(13.0), 0.9, 0.62, 0.05, 0.46, 3.0, 3.4], [m(17.0), 0.72, 0.5, 0.05, 0.4],
+      [0, 0, 0, -0.51, 0, 2.2], [m(0.9), 0.3, 0.28, -0.422, 0.3, 2.3], [m(2.8), 0.66, 0.46, -0.244, 0.46, 2.5, 2.9, -0.04], [m(4.8), 0.95, 0.58, -0.082, 0.52, 2.7, 3.1, -0.04],
+      [m(7.0), 1.18, 0.739, 0, 0.5, 3.0, 3.4, 0], [m(9.5), 1.04, 0.748, 0.05, 0.5, 3.2, 3.6], [m(13.0), 0.9, 0.62, 0.05, 0.46, 3.0, 3.4], [m(17.0), 0.72, 0.5, 0.05, 0.4],
       [m(21.0), 0.5, 0.4, 0.05, 0.35], [1, 0.4, 0.34, 0.05, 0.3],
     ],
     pods: [
@@ -51,7 +51,7 @@ export const SU27: AircraftDef = {
     engines: 2, engineSpacing: 1.3, nozzleRadius: 0.66,
     airbrake: true, airbrakeAt: [10.6, 3.0, 0.85],
     canopyZ: m(3.5), canopyLen: 3.3, canopyW: 0.54, canopyH: 0.6,
-    features: { irst: true, gun: [1.1, 0.0, m(8.2)], radome: 0.07, spine: [m(7.0), m(14.5), 0.7, 0.34], hook: 0.93, sting: true },
+    features: { irst: true, gun: [1.1, 0.0, m(8.2)], radome: 0.091, radomeTint: 1.12, spine: [m(7.0), m(14.5), 0.7, 0.34], hook: 0.93, sting: true },
     details: [
       ...noseKit(2.0, 0.5),
       ...blades(8.0, 0.7, 9.0, -0.6),

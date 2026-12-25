@@ -30,8 +30,8 @@ export const F22: AircraftDef = {
     length: L, shapeN: 2.4,
     // [z, half width, half height above, y centre, half height below, top exponent, bottom exponent, widest point above centre]
     sections: [
-      [0, 0, 0, -0.05, 0, 1.8], [m(0.8), 0.26, 0.17, -0.06, 0.2, 1.7, 2.1, -0.05], [m(2.4), 0.7, 0.3, -0.06, 0.33, 1.5, 2.0, -0.08],
-      [m(4.2), 1.12, 0.42, -0.05, 0.4, 1.5, 2.0, -0.1], [m(6.0), 1.5, 0.5, -0.04, 0.5, 1.6, 2.4, -0.1], [m(8.5), 1.72, 0.52, 0, 0.56, 1.9, 3.0, -0.08],
+      [0, 0, 0, -0.15, 0, 1.8], [m(0.8), 0.26, 0.17, -0.143, 0.2, 1.7, 2.1, -0.05], [m(2.4), 0.7, 0.3, -0.112, 0.33, 1.5, 2.0, -0.08],
+      [m(4.2), 1.12, 0.42, -0.072, 0.4, 1.5, 2.0, -0.1], [m(6.0), 1.5, 0.5, -0.041, 0.5, 1.6, 2.4, -0.1], [m(8.5), 1.72, 0.52, 0, 0.56, 1.9, 3.0, -0.08],
       [m(11.0), 1.84, 0.5, 0, 0.56, 2.4, 3.2, -0.05], [m(14.0), 1.88, 0.48, 0, 0.54, 2.6, 3.3], [m(17.0), 1.8, 0.44, 0, 0.5, 2.6, 3.2],
       [1, 1.62, 0.4, 0, 0.46, 2.6, 3.2],
     ],
@@ -51,7 +51,7 @@ export const F22: AircraftDef = {
     engines: 2, engineSpacing: 1.02, nozzleRadius: 0.5, nozzleAspect: 1.2, nozzleStyle: 'flat', vectoringNozzles: true, nozzleZ: m(18.1),
     canopyZ: m(3.55), canopyLen: 3.7, canopyW: 0.5, canopyH: 0.5,
     airbrake: true, airbrakeAt: [13.6, 1.7, 0.55],
-    features: { chines: true, radome: 0.07, bay: [m(7.5), m(12.0), 0.5], spine: [m(7.2), m(14), 0.5, 0.2], hook: 0.88, sting: false },
+    features: { chines: true, radome: 0.122, radomeTint: 0.9, bay: [m(7.5), m(12.0), 0.5], spine: [m(7.2), m(14), 0.5, 0.2], hook: 0.88, sting: false },
     details: [
       ...noseKit(1.9, 0.45),
       ...blades(8.5, 0.56, 9.4, -0.6),

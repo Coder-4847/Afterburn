@@ -132,6 +132,7 @@ export class FlightModel {
   wreck = false;
   wreckSpin = new Vector3();
   private wobT = 0;
+  private spinOut = 0;
 
   // derived state for HUD / camera / AI
   speed = 0;
@@ -244,6 +245,7 @@ export class FlightModel {
     this.wreck = false;
     this.buffet = this.strain = this.stallT = this.spin = 0;
     this.wobT = 0;
+    this.spinOut = 0;
     this.catapult = false;
     this.catapultStart = false;
     this.launchAssist = 0;
@@ -256,6 +258,13 @@ export class FlightModel {
   forward(out: Vector3): Vector3 { return out.set(0, 0, -1).applyQuaternion(this.quat); }
   upVec(out: Vector3): Vector3 { return out.set(0, 1, 0).applyQuaternion(this.quat); }
   rightVec(out: Vector3): Vector3 { return out.set(1, 0, 0).applyQuaternion(this.quat); }
+
+  /** With a fin gone nothing holds the tail in line: rolling throws the nose the other way, and it hunts slowly from side to side. */
+  private finSwing(roll: number, speed: number): number {
+    const loose = 1 - this.mods.finK;
+    if (loose < 0.02 || this.grounded) return 0;
+    return loose * (-0.62 * roll + 0.16 * Math.sin(this.wobT * 1.9)) * smoothstep(60, 180, speed);
+  }
 
   /** Heading in radians, 0 = north (-Z), increasing clockwise (east = +X). */
   heading(): number {
@@ -423,19 +432,24 @@ export class FlightModel {
     const groundPitchGate = this.grounded ? smoothstep(vs * 0.6, vs * 1.0, speed) : 1;
     // departure (Realistic): held past the stall the jet lets go and spins; opposite rudder or letting go of the stick stops it
     if (diff.spin && !this.grounded) {
-      const deep = this.stallLevel > 0.8 && Math.abs(this.aoa) > aStall * 1.1 && Math.abs(c.pitch) > 0.4;
-      this.stallT = deep ? this.stallT + dt : Math.max(0, this.stallT - dt * 2);
-      if (this.spin === 0 && this.stallT > 0.9) this.spin = Math.sign(this.beta || c.roll || 1);
-      if (this.spin !== 0 && (speed > vs * 1.25 || (c.yaw * this.spin < -0.3 && Math.abs(c.pitch) < 0.5))) {
+      const deep = Math.abs(this.aoa) > aStall * 1.3 && Math.abs(c.pitch) > 0.4 && speed < vs * 2.6;
+      // vectored thrust holds the nose where a plain jet has already let go
+      this.stallT = deep ? this.stallT + dt * (1 - 0.65 * tv) : Math.max(0, this.stallT - dt * 2);
+      if (this.spin === 0 && this.stallT > 1.1) this.spin = Math.sign(this.beta || c.roll || 1);
+      const relaxed = Math.abs(c.pitch) < 0.5;
+      // the stick released or rudder against the turn unloads the wing; the nose falls and the spin lets go
+      this.spinOut = this.spin !== 0 && relaxed ? this.spinOut + dt * (c.yaw * this.spin < -0.3 ? 2.4 : 1) : 0;
+      if (this.spin !== 0 && this.spinOut > 1.6) {
         this.spin = 0;
-        this.stallT = 0;
+        this.spinOut = 0;
+        this.stallT = -1;
       }
     } else this.spin = 0;
     const held = this.spin !== 0 ? 0.25 : 1;
     const drift = smoothstep(vs * 0.5, vs * 1.4, speed);
     this.pitchRate = damp(this.pitchRate, pTarget * auth * stiff * held * mods.pitch * (c.pitch > 0 ? groundPitchGate : 1), this.pitchResp * diff.response, dt);
     this.rollRate = damp(this.rollRate, c.roll * f.rollRate * auth * stiff * held * mods.roll + mods.rollDrift * drift + this.spin * 1.5, this.rollResp * diff.response, dt);
-    this.yawRate = damp(this.yawRate, c.yaw * f.yawRate * (1 + FLIGHT.rudderYawBoost * Math.abs(c.rudder)) * auth * mods.yaw + mods.yawDrift * this.power + this.spin * 1.7, FLIGHT.yawResponse, dt);
+    this.yawRate = damp(this.yawRate, c.yaw * f.yawRate * (1 + FLIGHT.rudderYawBoost * Math.abs(c.rudder)) * auth * mods.yaw + mods.yawDrift + this.finSwing(c.roll, speed) + this.spin * 1.7, FLIGHT.yawResponse, dt);
 
     // buffet: builds from about 70% of the stall angle, and with G
     const bT = this.grounded ? 0 : Math.max(smoothstep(0.68, 1.05, Math.abs(this.aoa) / aStall) * smoothstep(vs * 0.6, vs * 1.3, speed), 0.55 * smoothstep(0.7, 1.05, Math.abs(this.gLoad) / Math.max(4, gAvail)));

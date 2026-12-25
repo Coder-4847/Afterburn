@@ -30,8 +30,8 @@ export const FA18E: AircraftDef = {
     length: L, shapeN: 2.7,
     // [z, half width, half height above, y centre, half height below, top exponent, bottom exponent, widest point above centre]
     sections: [
-      [0, 0, 0, -0.05, 0, 2.2], [m(0.7), 0.24, 0.24, -0.05, 0.24], [m(2.0), 0.52, 0.48, -0.03, 0.46, 2.4, 2.8], [m(3.6), 0.74, 0.58, -0.02, 0.56, 2.5, 3.2],
-      [m(5.6), 0.95, 0.66, 0, 0.64, 2.8, 3.4], [m(7.6), 1.12, 0.72, 0, 0.7, 3.2, 3.6], [m(10.0), 1.14, 0.74, 0, 0.66, 3.4, 3.8],
+      [0, 0, 0, -0.19, 0, 2.2], [m(0.7), 0.24, 0.24, -0.169, 0.24], [m(2.0), 0.52, 0.48, -0.113, 0.46, 2.4, 2.8], [m(3.6), 0.74, 0.58, -0.063, 0.56, 2.5, 3.2],
+      [m(5.6), 0.95, 0.673, -0.006, 0.64, 2.8, 3.4], [m(7.6), 1.12, 0.752, 0, 0.7, 3.2, 3.6], [m(10.0), 1.14, 0.758, 0, 0.66, 3.4, 3.8],
       [m(13.0), 1.02, 0.7, 0, 0.6, 3.2, 3.4], [m(16.0), 0.92, 0.6, 0, 0.54, 2.8, 3.0], [1, 0.86, 0.54, 0, 0.5, 2.6, 2.8],
     ],
     pods: [
@@ -46,7 +46,7 @@ export const FA18E: AircraftDef = {
     intakes: [{ x: 1.1, y: -0.18, zFrac: m(6.3), w: 1.0, h: 1.3, len: 3.8, n: 4.2, toe: 0.1, rake: 0.2, ramp: true }],
     engines: 2, engineSpacing: 0.6, nozzleRadius: 0.52, canopyZ: m(3.2), canopyLen: 3.1, canopyW: 0.48, canopyH: 0.52,
     airbrake: true, airbrakeAt: [10.8, 1.8, 0.55],
-    features: { probe: 'R', gun: [0, 0.1, m(0.9)], radome: 0.07, spine: [m(6.4), m(12), 0.45, 0.14], hook: 0.9 },
+    features: { probe: 'R', gun: [0, 0.1, m(0.9)], radome: 0.098, radomeTint: 0.8, spine: [m(6.4), m(12), 0.45, 0.14], hook: 0.9 },
     details: [
       ...noseKit(1.8, 0.4),
       ...blades(6.6, 0.74, 7.2, -0.7),

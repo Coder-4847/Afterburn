@@ -186,9 +186,11 @@ export function lodGeometry(def: AircraftDef, team: number): BufferGeometry {
   const hit = lodCache.get(key);
   if (hit) return hit;
   const c = def.model.colors;
-  const top = new Color(c.body).lerp(new Color(c.camo ?? c.body), c.camo !== undefined ? 0.4 : 0);
+  const top = new Color(c.body).lerp(new Color(c.camo ?? c.body).multiplyScalar(c.camo === undefined ? 0.62 : 1), c.camo !== undefined ? 0.45 : 0.3).multiplyScalar(0.5);
   const dark = new Color(c.dark);
-  const tc = new Color(team);
+  // corner colours blend across a whole panel, so the tips only carry a hint of the team colour
+  const tip = top.clone().lerp(new Color(team), 0.22);
+  const glass = new Color(0x18222c);
   const L = def.model.length;
   const list: BufferGeometry[] = [];
   for (const g of simpleParts(def).values()) {
@@ -201,7 +203,9 @@ export function lodGeometry(def: AircraftDef, team: number): BufferGeometry {
     for (let i = 0; i < p.count; i++) {
       const k = 0.72 + 0.28 * (n.getY(i) * 0.5 + 0.5);
       const z = p.getZ(i);
-      const src = z > L / 2 - 0.4 ? dark : p.getY(i) > finTop || Math.abs(p.getX(i)) > def.model.wing.span * 0.47 ? tc : top;
+      const cz = (z + L / 2 - def.model.canopyZ * L) / (def.model.canopyLen ?? 2.6);
+      const canopy = Math.abs(cz) < 0.62 && Math.abs(p.getX(i)) < (def.model.canopyW ?? 0.48) && p.getY(i) > secAt(def.model, (z + L / 2) / L).top + 0.08;
+      const src = canopy ? glass : z > L / 2 - 0.4 ? dark : p.getY(i) > finTop || Math.abs(p.getX(i)) > def.model.wing.span * 0.47 ? tip : top;
       col[i * 3] = src.r * k;
       col[i * 3 + 1] = src.g * k;
       col[i * 3 + 2] = src.b * k;

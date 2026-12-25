@@ -364,14 +364,19 @@ importing and appending it in `index.ts`.
 
 17. **Signature-move glitch fixes and cinematic camera** (2026-10-14): user reported the Kvochur Bell was very glitchy, the camera was meant to zoom out and be cinematic, and the other moves might be glitchy too. Findings and fixes are in 5.12 (Bell rewritten as an explicit flight-path move, no `align` feedback into the velocity, eased onsets, wings-level entry for pitch moves, quaternion sign continuity, G load from the real path bend, STALL warning off during a move) and the new `CameraRig` cine blend (steady frame, pull-out, side swing alternating per use, wider FOV, cockpit view cuts to the exterior shot). Verified: headless sim of every move (worst nose rotation per tick 1.8-6 degrees, was 155 for the Bell; hand-back mismatch <= 2.4 degrees) and headless screenshot runs of the Su-57 Bell (26 frames, clean through t = 5.2 s), F-22 cobra, Su-35S kulbit and F-15C hammerhead (14 frames each, through the blend back to chase). Commit `8c4f6e7`.
 18. **Lenient move limits** (2026-10-14): user asked for higher speed caps (about 1500-1600 km/h) and a lower height for the Bell (500 m) and the same leniency for every move. See the table in 5.12; new `aglNeeded` / `aglSlope` / `aglKnee`, dive-aware height check, Immelmann wings-level entry, gentler Split-S exit speed. Commit `b0ef213` (Pages run 15; run 14 for `8c4f6e7` had completed with success).
+19. **Overhaul phase 1: the jets** (2026-12-25). Three-phase plan agreed with the user (jets, world, fight + interface). **The user wants a stop after each phase**; master and the live site are only updated after phase 3. What phase 1 changed:
+    - **Flight** (`flight/FlightModel.ts`, `flight/tuning.ts`, `data/difficulty.ts`): turning costs energy (`inducedDrag` x `energyBleed` x difficulty `energy` 0.32 / 1 / 1.4, load squared, worse when slow), post-stall drag, per-jet roll inertia and high-speed stiffness, buffet before the stall, G-strain, and on Realistic a spin after 1.1 s held far past the stall (thrust vectoring resists it). Let go of the stick, quicker with opposite rudder, to recover.
+    - **Destruction** (`damage/parts.ts`, `damage/DamageModel.ts`, `aircraft/SkinDamage.ts`, `render/HitCam.ts`): about 20 parts per jet that come off separately; shells pass through; fragments; bullet holes and burns are uniforms (28 marks) drawn in the skin shader from the rest position; every lost part changes lift, drag, roll, yaw or pitch; break-ups by location; hit camera (settings toggle).
+    - **Models** (`aircraft/ProceduralJet.ts`, `SkinProbe.ts`, `SimpleJet.ts`, `Cockpit3D.ts`): build groups `hull` and `wings` are shared out into `parts` by `bake()` and merged to one mesh per part. **Anything that moves must be in a `parts` group and in `movers`, or it is baked static.** Fittings are seated on the real skin with `SkinProbe`. Triangles crossing a break line are split (`splitAcross`) so nothing leaves long needles. Beyond about 950 m a jet is one small mesh (`lodGeometry`).
+    - Checked headless: 37-103 cannon hits to kill depending on jet and angle, every part loss changes the flight on all 14 jets, landing on all difficulties, spin and recovery, respawn repairs everything, carrier start, 150 s AI battles without errors. Not checked: feel and frame rate on a real GPU.
 
 ---
 
 ## 8. Known limitations and ideas for later
 
 - Jets share one procedural builder but each airframe now has its own real-proportion data (planform, intakes, nacelles, canopy, tail).
-  They are still approximations (no wing twist/camber, simplified intake ducts and nozzles, no weapon bay doors that open).
-- Triangle count per jet rose to about 16-18k; low-end GPUs rely on adaptive resolution. A distance LOD for jets is not implemented.
+  They are still approximations (no wing twist/camber, simplified intake ducts and nozzles).
+- Triangle count per jet rose to about 16-18k; low-end GPUs rely on adaptive resolution and the distance LOD.
 - Carrier Strike on a land-heavy map is not supported (Sandstorm/Frostline have no usable sea); only Cobalt Sea.
 - Carrier escorts mostly steam tight circles or sit on station; no convoy movement. Carriers are anchored.
 - The carrier catapult run points toward the central island chain on Cobalt Sea (about 2.3 km of clear water ahead); if it feels

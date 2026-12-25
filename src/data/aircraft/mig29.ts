@@ -30,8 +30,8 @@ export const MIG29: AircraftDef = {
     length: L, shapeN: 2.7,
     // [z, half width, half height above, y centre, half height below, top exponent, bottom exponent, widest point above centre]
     sections: [
-      [0, 0, 0, -0.05, 0, 2.3], [m(0.7), 0.28, 0.28, -0.05, 0.28, 2.3], [m(2.2), 0.62, 0.52, -0.03, 0.5, 2.5, 2.8], [m(4.2), 0.95, 0.66, -0.02, 0.6, 2.7, 3.2],
-      [m(6.2), 1.25, 0.76, 0, 0.62, 3.0, 3.6], [m(8.5), 1.5, 0.82, 0, 0.6, 3.4, 4.0], [m(11.0), 1.4, 0.8, 0, 0.58, 3.4, 4.0],
+      [0, 0, 0, -0.39, 0, 2.3], [m(0.7), 0.28, 0.28, -0.339, 0.28, 2.3], [m(2.2), 0.62, 0.52, -0.218, 0.5, 2.5, 2.8], [m(4.2), 0.95, 0.66, -0.094, 0.6, 2.7, 3.2],
+      [m(6.2), 1.25, 0.81, 0, 0.62, 3.0, 3.6], [m(8.5), 1.5, 0.906, 0, 0.6, 3.4, 4.0], [m(11.0), 1.4, 0.824, 0, 0.58, 3.4, 4.0],
       [m(14.0), 1.2, 0.68, 0, 0.52, 3.0, 3.4], [m(16.0), 1.05, 0.6, 0, 0.5, 2.8], [1, 0.95, 0.54, 0, 0.48, 2.6],
     ],
     pods: [
@@ -46,7 +46,7 @@ export const MIG29: AircraftDef = {
     intakes: [{ x: 1.0, y: -0.45, zFrac: m(5.0), w: 1.15, h: 1.0, len: 3.9, n: 4.2, toe: 0.15, ramp: true }],
     engines: 2, engineSpacing: 0.8, nozzleRadius: 0.6, airbrake: true, airbrakeAt: [8.2, 1.8, 0.6],
     canopyZ: m(3.0), canopyLen: 2.9, canopyW: 0.52, canopyH: 0.55,
-    features: { irst: true, radome: 0.07, spine: [m(6.0), m(12.5), 0.6, 0.28], hook: 0.9, sting: true },
+    features: { irst: true, radome: 0.092, radomeTint: 0.66, spine: [m(6.0), m(12.5), 0.6, 0.28], hook: 0.9, sting: true },
     details: [
       ...noseKit(1.9, 0.44),
       ...blades(6.4, 0.78, 7.0, -0.66),

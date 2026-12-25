@@ -10,6 +10,7 @@ import { Afterburner } from './Afterburner';
 import { refineSections, fullSections, secAt, type FullSection } from './sections';
 export { secAt };
 import type { AircraftDef, DetailSpec, FinSpec, IntakeSpec, ModelSpec, PodSpec } from './AircraftDef';
+import { SkinProbe } from './SkinProbe';
 import { SKIN_TILE, makeJetMaterials, type JetMaterials } from './Materials';
 import { lodGeometry } from './SimpleJet';
 import { Marks } from './SkinDamage';
@@ -316,7 +317,7 @@ function shade(g: BufferGeometry, tint = 1): void {
   g.setAttribute('color', new BufferAttribute(col, 3));
 }
 
-type Kind = 'ail' | 'flap' | 'stab' | 'canard' | 'rudder' | 'brake' | 'bay';
+type Kind = 'ail' | 'flap' | 'stab' | 'canard' | 'rudder' | 'brake' | 'bay' | 'well';
 interface Mover {
   g: Group;
   axis: Vector3;
@@ -436,9 +437,9 @@ export class JetModel implements ModelHandle {
     const meshes: Mesh[] = [];
     src.traverse((o) => { if ((o as Mesh).isMesh) meshes.push(o as Mesh); });
     for (const mesh of meshes) {
-      const g = (mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()).applyMatrix4(mesh.matrixWorld);
-      g.computeBoundingBox();
-      const bb = g.boundingBox!;
+      const raw = (mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()).applyMatrix4(mesh.matrixWorld);
+      raw.computeBoundingBox();
+      const bb = raw.boundingBox!;
       const put = (geo: BufferGeometry, id: PartId): void => {
         const m = new Mesh(geo, mesh.material);
         m.castShadow = mesh.castShadow;
@@ -447,8 +448,9 @@ export class JetModel implements ModelHandle {
         this.parts[id].add(m);
       };
       if (Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) < 1.1) {
-        put(g, pick((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2));
+        put(raw, pick((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2));
       } else {
+        const g = splitAcross(raw, pick);
         const p = g.attributes.position;
         const lists = new Map<PartId, number[]>();
         for (let i = 0; i < p.count; i += 3) {
@@ -655,7 +657,7 @@ export class JetModel implements ModelHandle {
   private buildFuselage(spec: ModelSpec): void {
     const L = spec.length;
     const n = spec.shapeN ?? 2.5;
-    const secs = refineSections(fullSections(spec.sections, n), 4);
+    const secs = refineSections(fullSections(spec.sections, n), 6);
     this.mesh(loft(this.ringsOf(L, secs), n, 48, false, false, 0.62), this.mats.body);
     this.fuselageDetail(spec, secs, n);
   }
@@ -680,6 +682,9 @@ export class JetModel implements ModelHandle {
     const L = spec.length;
     const pick = (m?: DetailSpec['mat']): Material =>
       m === 'dark' ? this.mats.dark : m === 'strut' ? this.mats.strut : m === 'glass' ? this.mats.glass : m === 'accent' ? this.mats.accent : m === 'intake' ? this.mats.intake : this.mats.body;
+    const probe = new SkinProbe(this.hull, this.mats.body);
+    const at = new Vector3();
+    const nrm = new Vector3();
     for (const d of spec.details ?? []) {
       for (const sx of d.mirror ? [1, -1] : [1]) {
         let g: BufferGeometry;
@@ -710,6 +715,26 @@ export class JetModel implements ModelHandle {
             for (const p of parts) p.dispose();
             break;
           }
+        }
+        // everything but the free-standing shapes is seated on the skin: thinnest side along the surface normal, half sunk in
+        const want = new Vector3(sx * d.p[0], d.p[1], -L / 2 + d.p[2]);
+        if (d.k !== 'cyl' && d.k !== 'cone' && probe.nearest(want, 0.9, at, nrm)) {
+          const aft = new Vector3(0, 0, 1).addScaledVector(nrm, -nrm.z).normalize();
+          let sink = 0;
+          if (d.k === 'box') {
+            // lay the plate down: its thinnest axis becomes local y
+            const thin = Math.min(a, b);
+            const wide = Math.max(a, b);
+            g.dispose();
+            const t = Math.min(thin, 0.06);
+            g = new BoxGeometry(wide, t, c);
+            sink = t * 0.32;
+          } else if (d.k === 'blade') sink = -a * 0.42;
+          else if (d.k === 'vent') sink = -0.004;
+          const basis = new Matrix4().makeBasis(new Vector3().crossVectors(nrm, aft), nrm, aft);
+          g.applyMatrix4(basis);
+          this.mesh(g, pick(d.mat)).position.copy(at).addScaledVector(nrm, -sink);
+          continue;
         }
         if (d.r) {
           // the mirror image of a rotation about the centre plane flips the y and z angles
@@ -829,6 +854,8 @@ export class JetModel implements ModelHandle {
     const fs = w.flapSpan ?? 0.42;
     const hingeC = 0.27;
     const up = new Vector3(0, 1, 0);
+    // half width of the central body or of the nacelle or intake beside it, whichever is there
+    const bodyHalf = (z: number): number => secAt(spec, (z + L / 2) / L).hw;
 
     for (const s of [1, -1]) {
       const P = (x: number, z: number, y = w.y + (x - xr) * w.dihedral) => new Vector3(s * x, y, z);
@@ -861,15 +888,26 @@ export class JetModel implements ModelHandle {
       if (w.lerx) {
         // a leading-edge root extension: a thin triangular strake that runs from well ahead of the wing, along the fuselage
         // side, out to the wing's leading edge
-        const reach = w.lerx.reach;
-        const xA = Math.max(0.25, xr * 0.9);
-        const A = P(xA, z0 - w.lerx.length, w.y);
-        const B = LE(reach);
-        const R = P(xr, z0 + w.rootChord * 0.2, w.y);
-        const sx = (t: number) => A.clone().lerp(B, t);
-        const tx = (t: number) => R.clone().lerp(B, t);
+        const B = LE(w.lerx.reach);
+        const xB = Math.abs(B.x);
+        const zA = z0 - w.lerx.length;
         const tk = w.thickness * (w.lerx.thick ?? 0.5);
-        this.mesh(foilPatch(sx, tx, 0, 1, 0, 1, up, (t) => tk * (1 - t * 0.55), origin, 4, 10), this.mats.body, pg);
+        // the inner edge stays buried in the body whatever its width there; the outer edge sweeps out in a soft S to the wing
+        const xIn = (z: number): number => Math.min(xr, bodyHalf(z) * 0.86);
+        const xA = xIn(zA);
+        const rings: Ring[] = [];
+        const NR = 18;
+        for (let i = 0; i <= NR; i++) {
+          const t = i / NR;
+          const z = lerp(zA, B.z + w.rootChord * 0.12, t);
+          const u = clamp((z - zA) / (B.z - zA), 0, 1);
+          const outer = lerp(xA + 0.02, xB, 0.55 * Math.pow(u, 1.7) + 0.45 * u);
+          const inner = Math.min(xIn(z) * 0.9, outer - 0.03);
+          const y = lerp(w.y + 0.02, B.y, u);
+          rings.push({ z, hw: (outer - inner) / 2, hh: Math.max(0.012, tk * 0.5 * Math.min(1, 0.25 + u) * (u >= 1 ? 0.8 : 1)), cx: (s * (outer + inner)) / 2, cy: y, n: 1.5 });
+        }
+        const strake = loft(rings, 1.5, 20, true, true, 0.7);
+        this.mesh(strake, this.mats.body, pg);
       }
       if (w.pods) {
         const pod = this.mesh(new CylinderGeometry(0.17, 0.17, 2.6, 14).rotateX(Math.PI / 2), this.mats.dark, pg);
@@ -917,7 +955,13 @@ export class JetModel implements ModelHandle {
     // dark radome over the nose
     const rEnd = ft.radome ?? 0.07;
     const nose = secs.filter((s) => s[0] <= rEnd);
-    if (nose.length >= 3) this.mesh(loft(nose.map((s) => ring(s, 1.012)), n, 32), this.mats.dark);
+    if (nose.length >= 3) {
+      const cone = loft(nose.map((s) => ring(s, 1.006)), n, 48);
+      shade(cone, ft.radomeTint ?? 0.75);
+      this.mesh(cone, this.mats.body);
+      const joint = nose[nose.length - 1];
+      this.mesh(loft([ring(joint, 1.004), { ...ring(joint, 1.004), z: -L / 2 + joint[0] * L + 0.03 }], n, 48), this.mats.dark);
+    }
     // pitot boom
     const tip = secs[0];
     const pitot = this.mesh(new CylinderGeometry(0.014, 0.026, L * 0.05, 6).rotateX(Math.PI / 2), this.mats.strut);
@@ -1060,12 +1104,56 @@ export class JetModel implements ModelHandle {
 
     if (spec.airbrake) {
       const [bz, bl, bw] = spec.airbrakeAt ?? [0.6 * L, 2.2, 0.7];
-      const sec = secAt(spec, (bz + bl * 0.5) / L);
       const z = -L / 2 + bz;
-      const top = sec.top - 0.05;
-      const pts = [new Vector3(-bw, top, z), new Vector3(bw, top, z), new Vector3(bw * 0.86, top, z + bl), new Vector3(-bw * 0.86, top, z + bl)];
-      const pivot = new Vector3(0, top, z);
-      this.surface(pts, pivot, new Vector3(1, 0, 0), up, () => 0.1, 'brake', 1, this.mats.dark);
+      const probe = new SkinProbe(this.hull, this.mats.body);
+      const base = secAt(spec, (bz + bl * 0.5) / L).top;
+      const pivot = new Vector3(0, probe.top(0, z, base), z);
+      // a panel of the back itself, cut out along a dark gap: it follows the skin it closes against
+      const sheet = (grow: number, lift: number, rim = false): BufferGeometry => {
+        const nx = 12;
+        const nz = 8;
+        const pos: number[] = [];
+        const uv: number[] = [];
+        const idx: number[] = [];
+        for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
+          // the rim follows the very same sample lines as the panel, only its outermost ones step out by `grow`
+          const v = j / nz;
+          const u = (i / nx) * 2 - 1;
+          const x = bw * (1 - 0.14 * v) * u + (rim && Math.abs(u) === 1 ? u * grow : 0);
+          const zz = z + bl * v + (rim ? (j === 0 ? -grow : j === nz ? grow : 0) : 0);
+          pos.push(x, probe.top(x, zz, base) + lift - pivot.y, zz - z);
+          uv.push(x / SKIN_TILE, zz / SKIN_TILE);
+        }
+        for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+          if (rim && i > 0 && i < nx - 1 && j > 0 && j < nz - 1) continue;
+          const q = j * (nx + 1) + i;
+          idx.push(q, q + nx + 1, q + 1, q + 1, q + nx + 1, q + nx + 2);
+        }
+        const g = new BufferGeometry();
+        g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+        g.setAttribute('uv', new Float32BufferAttribute(uv, 2));
+        g.setIndex(idx);
+        const flat = g.toNonIndexed();
+        g.dispose();
+        flat.computeVertexNormals();
+        return flat;
+      };
+      const home = this.parts[z + bl / 2 < this.cut.zAft ? 'mid' : 'aft'];
+      this.mesh(sheet(0.022, 0.01, true), this.mats.dark).position.copy(pivot);
+      // the open bay under the panel is only drawn while the brake is out
+      const well = new Group();
+      well.position.copy(pivot);
+      this.mesh(sheet(0, 0.012), this.mats.dark, well);
+      home.add(well);
+      this.movers.push({ g: well, axis: new Vector3(1, 0, 0), kind: 'well', side: 1 });
+      const g = new Group();
+      g.position.copy(pivot);
+      this.mesh(sheet(0, 0.022), this.mats.body, g);
+      const ram = this.mesh(new CylinderGeometry(0.05, 0.05, bl * 0.5, 8), this.mats.strut, g);
+      ram.position.set(0, -bl * 0.24, bl * 0.42);
+      ram.rotation.x = 0.5;
+      home.add(g);
+      this.movers.push({ g, axis: new Vector3(1, 0, 0), kind: 'brake', side: 1 });
     }
   }
 
@@ -1128,9 +1216,7 @@ export class JetModel implements ModelHandle {
       }
       if (!ventral) {
         // tip antenna cap, a white tail light and a small RWR blade on the leading edge
-        const cap = this.mesh(new SphereGeometry(1, 10, 8), this.mats.dark, grp);
-        cap.scale.set(0.08, 0.08, Math.max(0.4, f.tipChord * 0.35));
-        cap.position.set(0, yb + h + 0.03, z0 + f.sweep + f.tipChord * 0.4);
+        this.mesh(foilPatch(LE, TE, 0.955, 1.006, 0.01, 0.985, xAxis, (t) => thickT(t) * 1.1 + 0.02, origin, 1, 10), this.mats.dark, grp);
         this.light(new Vector3(0, yb + h * 0.82, z0 + f.sweep * 0.82 + f.tipChord + 0.05), [2.4, 2.4, 2.4], grp, 0.05);
         const rwr = this.mesh(new SphereGeometry(1, 8, 6), this.mats.dark, grp);
         rwr.scale.set(tk * 0.5, 0.09, 0.16);
@@ -1197,10 +1283,8 @@ export class JetModel implements ModelHandle {
       if (it.splitter ?? true) {
         if (it.x !== 0) {
           // boundary-layer splitter on the fuselage side of a cheek intake, and a bleed slot behind the mouth
-          const plate = this.mesh(new BoxGeometry(0.05, it.h * 1.1, it.len * 0.5), this.mats.dark);
-          plate.position.set(s * (it.x - it.w * 0.5 - 0.06), it.y, z0 + it.len * 0.18);
-          const bleed = this.mesh(new BoxGeometry(0.03, it.h * 0.6, 0.5), this.mats.dark);
-          bleed.position.set(s * (it.x + it.w * 0.5 * 0.82 + 0.02), it.y, z0 + it.len * 0.55);
+          const plate = this.mesh(new BoxGeometry(0.045, it.h * 0.84, it.len * 0.34), this.mats.body);
+          plate.position.set(s * (it.x - it.w * 0.5 - 0.03), it.y, z0 + it.len * 0.1);
         } else {
           // the diverter gap between a chin intake and the belly
           const plate = this.mesh(new BoxGeometry(it.w * 0.98, 0.05, it.len * 0.5), this.mats.dark);
@@ -1216,74 +1300,90 @@ export class JetModel implements ModelHandle {
       }
     }
 
-    // canopy: a faceted-looking bubble sitting in the fuselage with a dark sill, windscreen arch, bows, rails, seats and pilots
+    this.buildCanopy(spec);
+  }
+
+  /**
+   * The canopy: a raked windscreen rising to its highest point just behind the pilot's eye, then a long tail fairing into the spine.
+   * Under the glass there is a real cockpit: tub, coaming, displays, ejection seat and pilot.
+   */
+  private buildCanopy(spec: ModelSpec): void {
+    const L = spec.length;
     const gl = spec.canopyLen ?? 2.2;
     const mid = secAt(spec, spec.canopyZ + (gl * 0.4) / L);
     const hwMax = spec.canopyW ?? clamp(mid.hw * 0.62, 0.3, 0.64);
-    const hhMax = spec.canopyH ?? clamp(mid.hh * 0.5, 0.34, 0.46);
-    const zc = -L / 2 + spec.canopyZ * L;
-    const N = 16;
-    const bubble: Ring[] = [];
+    const hhMax = (spec.canopyH ?? clamp(mid.hh * 0.5, 0.34, 0.46)) * 1.24;
+    const len = gl * (spec.tandem ? 1.16 : 1.28);
+    const z0 = -L / 2 + spec.canopyZ * L - gl * 0.12;
+    const peak = spec.tandem ? 0.4 : 0.36;
+    const top = (z: number): number => secAt(spec, (z + L / 2) / L).top;
+    const height = (t: number): number => (t < peak ? Math.pow(Math.sin((Math.PI / 2) * (t / peak)), 0.95) : Math.pow(Math.cos((Math.PI / 2) * ((t - peak) / (1 - peak))), spec.tandem ? 0.8 : 1.05));
+    const width = (t: number): number => (t < 0.4 ? Math.pow(Math.sin((Math.PI / 2) * (t / 0.4)), 0.62) : Math.pow(Math.cos((Math.PI / 2) * ((t - 0.4) / 0.6)), 0.58));
+    const ringAt = (t: number, k = 1, hb = 0.16): Ring => {
+      const z = z0 + t * len;
+      return { z, hw: Math.max(0.015, hwMax * width(t)) * k, hh: Math.max(0.012, hhMax * height(t) + 0.05) * k, hb, cx: 0, cy: top(z) - 0.05, n: 2.15, nb: 2.4 };
+    };
+    const N = 28;
+    const glass: Ring[] = [];
+    for (let i = 0; i <= N; i++) glass.push(ringAt(i / N));
+    this.mesh(loft(glass, 2.15, 36), this.mats.glass, this.hull, false);
+    // rail: a slim frame where the glass meets the skin
+    const rail: Ring[] = [];
     for (let i = 0; i <= N; i++) {
       const t = i / N;
-      const w = Math.pow(Math.sin(Math.PI * Math.pow(t, 0.78)), 0.62);
-      const h = Math.pow(Math.sin(Math.PI * Math.pow(t, 0.66)), 0.85);
-      const s = secAt(spec, spec.canopyZ + (t * gl) / L);
-      const base = s.top - 0.24;
-      bubble.push({ z: zc + t * gl, hw: Math.max(0.02, hwMax * w), hh: Math.max(0.02, hhMax * h), cx: 0, cy: base + hhMax * h });
+      const z = z0 + t * len;
+      rail.push({ z, hw: Math.max(0.02, hwMax * width(t)) + 0.028, hh: 0.075, hb: 0.12, cx: 0, cy: top(z) - 0.05, n: 3 });
     }
-    this.mesh(loft(bubble, 2.3, 28), this.mats.glass, this.hull, false);
-    // sill: a dark band around the base of the glass
-    const sill = bubble.map((r) => ({ ...r, hw: r.hw * 1.03, hh: Math.max(0.025, r.hh * 0.1), cy: r.cy - r.hh * 0.88 }));
-    this.mesh(loft(sill, 2.2, 28), this.mats.dark);
-    // frame bands: windscreen arch (thick), a mid bow, rear bow
-    const band = (t: number, thick: number, k = 1.025): void => {
-      const i = clamp(Math.round(t * N), 1, N - 1);
-      const r = bubble[i];
-      const a = { ...r, z: r.z - thick / 2, hw: r.hw * k, hh: r.hh * k };
-      const b = { ...r, z: r.z + thick / 2, hw: r.hw * k, hh: r.hh * k };
-      this.mesh(loft([a, b], 2.3, 28), this.mats.dark);
+    this.mesh(loft(rail, 3, 28), this.mats.body);
+    // frames: the windscreen arch, a bow behind the seat, and one more between two crew
+    const bow = (t: number, thick: number): void => {
+      const d = thick / len / 2;
+      this.mesh(loft([ringAt(t - d, 1.004), ringAt(t - d * 0.7, 1.028), ringAt(t + d * 0.7, 1.028), ringAt(t + d, 1.004)], 2.15, 36), this.mats.dark);
     };
-    band(0.2, 0.13);
-    band(spec.tandem ? 0.42 : 0.5, 0.07);
-    if (spec.tandem) band(0.66, 0.07);
-    band(0.9, 0.09);
-    // centre post of the windscreen and a HUD glass
-    const post = this.mesh(new BoxGeometry(0.035, 0.035, gl * 0.2), this.mats.dark);
-    const r2 = bubble[Math.round(N * 0.1)];
-    post.position.set(0, r2.cy + r2.hh * 0.97, r2.z + gl * 0.1);
-    const hud = this.mesh(new BoxGeometry(0.28, 0.2, 0.012), this.mats.glass);
-    hud.position.set(0, r2.cy + r2.hh * 0.42, r2.z + gl * 0.13);
-    hud.rotation.x = -0.45;
-    // cockpit tub, instrument coaming and panel, side consoles, control stick
-    {
-      const rt = bubble[Math.round(N * 0.12)];
-      const coaming = this.mesh(new BoxGeometry(rt.hw * 1.5, 0.12, 0.36), this.mats.dark);
-      coaming.position.set(0, rt.cy - rt.hh * 0.45, rt.z + gl * 0.1);
-      const panel = this.mesh(new BoxGeometry(rt.hw * 1.3, 0.26, 0.04), this.mats.dark);
-      panel.position.set(0, rt.cy - rt.hh * 0.65, rt.z + gl * 0.09);
-      panel.rotation.x = -0.35;
-      const tub = this.mesh(new BoxGeometry(hwMax * 1.5, 0.12, gl * 0.7), this.mats.dark);
-      tub.position.set(0, bubble[Math.round(N * 0.5)].cy - hhMax * 0.9, zc + gl * 0.5);
-      for (const sx of [-1, 1]) {
-        const console_ = this.mesh(new BoxGeometry(0.12, 0.14, gl * 0.4), this.mats.dark);
-        console_.position.set(sx * hwMax * 0.62, bubble[Math.round(N * 0.5)].cy - hhMax * 0.55, zc + gl * 0.5);
+    bow(0.2, 0.1);
+    if (spec.tandem) bow(0.47, 0.08);
+    bow(spec.tandem ? 0.8 : 0.66, 0.08);
+    // cockpit well: dark floor over the skin, coaming and displays, consoles
+    const well: Ring[] = [];
+    for (let i = 3; i <= Math.round(N * 0.72); i++) {
+      const t = i / N;
+      const z = z0 + t * len;
+      well.push({ z, hw: Math.max(0.02, hwMax * width(t) - 0.03), hh: 0.085, hb: 0.05, cx: 0, cy: top(z) - 0.05, n: 5 });
+    }
+    this.mesh(loft(well, 5, 20, true, true), this.mats.intake);
+    const zAt = (t: number): number => z0 + t * len;
+    const seats = spec.tandem ? [0.33, 0.6] : [0.4];
+    seats.forEach((t, i) => {
+      const z = zAt(t);
+      const y = top(z);
+      const w = hwMax * width(t);
+      const ahead = z - 0.62;
+      // the coaming follows the glass: low and narrow in front of the pilot
+      this.mesh(loft([
+        { z: ahead - 0.3, hw: w * 0.5, hh: 0.06, hb: 0.1, cx: 0, cy: y + 0.08 }, { z: ahead, hw: w * 0.68, hh: 0.13, hb: 0.12, cx: 0, cy: y + 0.08 },
+        { z: ahead + 0.16, hw: w * 0.7, hh: 0.12, hb: 0.12, cx: 0, cy: y + 0.08 },
+      ], 3, 16, true, true), this.mats.dark);
+      if (i === 0) {
+        const hud = this.mesh(new BoxGeometry(0.2, 0.17, 0.01), this.mats.glass, this.hull, false);
+        hud.position.set(0, y + 0.27, ahead - 0.05);
+        hud.rotation.x = -0.5;
       }
-      const stick = this.mesh(new CylinderGeometry(0.014, 0.018, 0.3, 6), this.mats.strut);
-      stick.position.set(0, bubble[Math.round(N * 0.5)].cy - hhMax * 0.62, zc + gl * 0.34);
-    }
-    // seats, headrests and pilots
-    const r4 = bubble[Math.round(N * 0.5)];
-    for (const t of spec.tandem ? [0.34, 0.66] : [0.52]) {
-      const seat = this.mesh(new BoxGeometry(0.42, 0.5, 0.36), this.mats.dark);
-      seat.position.set(0, r4.cy - 0.12, zc + gl * (t + 0.05));
-      const back = this.mesh(new BoxGeometry(0.36, 0.34, 0.1), this.mats.dark);
-      back.position.set(0, r4.cy + 0.18, zc + gl * (t + 0.09));
-      const torso = this.mesh(new SphereGeometry(0.2, 10, 8).scale(1, 1.15, 0.85), this.mats.strut);
-      torso.position.set(0, r4.cy - 0.0, zc + gl * t);
-      const helmet = this.mesh(new SphereGeometry(0.15, 12, 9), this.mats.strut);
-      helmet.position.set(0, r4.cy + 0.2, zc + gl * t);
-    }
+      const box = (g: BufferGeometry, m: Material, x: number, dy: number, dz: number, rx = 0): void => {
+        const q = this.mesh(g, m);
+        q.position.set(x, y + dy, z + dz);
+        q.rotation.x = rx;
+      };
+      for (const sx of [-1, 1]) box(new BoxGeometry(0.1, 0.1, 0.8), this.mats.dark, sx * w * 0.7, 0.05, -0.1);
+      // ejection seat: back, side rails, headbox with its pull handles
+      box(new BoxGeometry(0.4, 0.42, 0.12), this.mats.dark, 0, 0.16, 0.2, -0.25);
+      box(new BoxGeometry(0.26, 0.17, 0.13), this.mats.dark, 0, 0.37, 0.26, -0.25);
+      for (const sx of [-1, 1]) box(new BoxGeometry(0.03, 0.5, 0.05), this.mats.strut, sx * 0.19, 0.2, 0.29, -0.25);
+      // pilot: shoulders, helmet with a dark visor, oxygen mask
+      box(new SphereGeometry(1, 14, 10).scale(0.22, 0.13, 0.13), this.mats.guts, 0, 0.13, 0.05);
+      box(new SphereGeometry(0.118, 16, 12).scale(1, 1.06, 1.12), this.mats.accent, 0, 0.32, 0.03);
+      box(new SphereGeometry(0.12, 14, 8, 0, Math.PI, 0.9, 0.85).rotateY(Math.PI).scale(1.02, 1.08, 1.14), this.mats.dark, 0, 0.32, 0.026);
+      box(new SphereGeometry(0.055, 10, 8), this.mats.dark, 0, 0.245, -0.07);
+    });
   }
 
   // ---- engines -------------------------------------------------------------------------------
@@ -1532,6 +1632,7 @@ export class JetModel implements ModelHandle {
         case 'rudder': a = this.sy * 0.55; break;
         case 'brake': a = -this.sb * 0.95; break;
         case 'bay': a = m.side * this.bay * 1.75; break;
+        case 'well': m.g.visible = this.sb > 0.03; continue;
       }
       m.g.quaternion.setFromAxisAngle(m.axis, a);
     }
@@ -1561,9 +1662,72 @@ export class JetModel implements ModelHandle {
 }
 
 
+/**
+ * Cut the long triangles that straddle a break line into short ones. Without this a hinge line modelled as one long box would stay
+ * behind as a metre-long needle when the panel next to it is torn off.
+ */
+function splitAcross(g: BufferGeometry, pick: (x: number, y: number, z: number) => PartId): BufferGeometry {
+  const names = Object.keys(g.attributes);
+  const src = names.map((n) => g.attributes[n] as BufferAttribute);
+  const size = src.map((a) => a.itemSize);
+  const stride = size.reduce((a, b) => a + b, 0);
+  const pAt = size.slice(0, names.indexOf('position')).reduce((a, b) => a + b, 0);
+  const out: number[] = [];
+  let cuts = 0;
+  const emit = (t: number[][], depth: number): void => {
+    const id = t.map((v) => pick(v[pAt], v[pAt + 1], v[pAt + 2]));
+    if (depth < 7 && (id[0] !== id[1] || id[1] !== id[2])) {
+      let k = 0;
+      let best = 0;
+      for (let i = 0; i < 3; i++) {
+        const a = t[i];
+        const b = t[(i + 1) % 3];
+        const d = Math.hypot(a[pAt] - b[pAt], a[pAt + 1] - b[pAt + 1], a[pAt + 2] - b[pAt + 2]);
+        if (d > best) {
+          best = d;
+          k = i;
+        }
+      }
+      if (best > 0.34) {
+        const a = t[k];
+        const b = t[(k + 1) % 3];
+        const c = t[(k + 2) % 3];
+        const m = a.map((v, i) => (v + b[i]) / 2);
+        cuts++;
+        emit([a, m, c], depth + 1);
+        emit([m, b, c], depth + 1);
+        return;
+      }
+    }
+    for (const v of t) for (const x of v) out.push(x);
+  };
+  const n = src[0].count;
+  for (let i = 0; i < n; i += 3) {
+    const t: number[][] = [];
+    for (let k = 0; k < 3; k++) {
+      const v: number[] = [];
+      src.forEach((a, j) => { for (let c = 0; c < size[j]; c++) v.push((a.array as Float32Array)[(i + k) * size[j] + c]); });
+      t.push(v);
+    }
+    emit(t, 0);
+  }
+  if (cuts === 0) return g;
+  const r = new BufferGeometry();
+  const count = out.length / stride;
+  let off = 0;
+  names.forEach((name, j) => {
+    const arr = new Float32Array(count * size[j]);
+    for (let i = 0; i < count; i++) for (let c = 0; c < size[j]; c++) arr[i * size[j] + c] = out[i * stride + off + c];
+    r.setAttribute(name, new BufferAttribute(arr, size[j]));
+    off += size[j];
+  });
+  g.dispose();
+  return r;
+}
+
 let lodMat: MeshStandardMaterial | null = null;
 function lodMaterial(): MeshStandardMaterial {
-  return (lodMat ??= new MeshStandardMaterial({ vertexColors: true, metalness: 0.2, roughness: 0.6 }));
+  return (lodMat ??= new MeshStandardMaterial({ vertexColors: true, metalness: 0.15, roughness: 0.7 }));
 }
 
 /** Merged weapon geometry, built once per store type and shared by every copy (two draw calls per store). */

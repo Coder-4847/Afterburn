@@ -425,8 +425,10 @@ export class DamageModel {
 
     // each wing panel: holed skin loses some lift, a missing panel all of it
     const eff = (id: string): number => (this.get(id).gone ? 0 : 0.7 + 0.3 * this.ratio(id));
-    const sL = 0.62 * eff('wingLi') + 0.38 * eff('wingLo');
-    const sR = 0.62 * eff('wingRi') + 0.38 * eff('wingRo');
+    // the flaps are part of the wing's lift: without one that side carries less and the hole behind the wing drags
+    const flap = (id: string, wing: string): number => (this.get(wing).gone || !this.has(id) ? 0 : 0.055 * (1 - this.ratio(id)));
+    const sL = 0.62 * eff('wingLi') + 0.38 * eff('wingLo') - flap('flapL', 'wingLi');
+    const sR = 0.62 * eff('wingRi') + 0.38 * eff('wingRo') - flap('flapR', 'wingRi');
     const surf = (id: string): number => (this.has(id) ? (this.get(id).gone ? 0 : 0.25 + 0.75 * this.ratio(id)) : -1);
     const mean = (...ids: string[]): number => {
       let n = 0;
@@ -447,7 +449,7 @@ export class DamageModel {
     const pilot = 0.65 + 0.35 * this.ratio('pilot');
 
     let gone = 0;
-    for (const id of ['wingLo', 'wingRo', 'stabL', 'stabR', 'fin', 'finL', 'finR', 'canL', 'canR']) if (this.byId.get(id)?.gone) gone++;
+    for (const id of ['wingLo', 'wingRo', 'stabL', 'stabR', 'fin', 'finL', 'finR', 'canL', 'canR', 'flapL', 'flapR']) if (this.byId.get(id)?.gone) gone++;
     mods.lift = (sL + sR) / 2;
     mods.drag = 1 + 0.12 * gone + 0.25 * (1 - this.ratio('mid')) + 0.15 * (1 - this.ratio('nose'));
     mods.pitch = (0.18 + 0.82 * pitchS) * ctl * pilot;
@@ -456,7 +458,11 @@ export class DamageModel {
     // the side with less wing drops, and a missing aileron or tailplane leaves the jet out of trim
     const trim = (a: string, b: string, k: number): number => (this.has(a) ? ((this.get(b).gone ? 1 : 0) - (this.get(a).gone ? 1 : 0)) * k : 0);
     mods.rollDrift = (sL - sR) * 1.9 + trim('ailL', 'ailR', 0.16) + trim('stabL', 'stabR', 0.22);
-    mods.yawDrift = engines.length === 2 && hasFuel ? (this.ratio('engine0') - this.ratio('engine1')) * 0.1 : 0;
+    // torn stubs and holes drag the nose toward their side (+ = nose right)
+    const torn = (a: string, b: string, k: number): number => (this.has(a) ? ((1 - this.ratio(a)) - (1 - this.ratio(b))) * k : 0);
+    mods.yawDrift =
+      (engines.length === 2 && hasFuel ? (this.ratio('engine0') - this.ratio('engine1')) * 0.1 : 0) -
+      (torn('wingLo', 'wingRo', 0.035) + torn('wingLi', 'wingRi', 0.05) + torn('flapL', 'flapR', 0.02) + torn('stabL', 'stabR', 0.025));
     mods.finK = 0.12 + 0.88 * fins;
     mods.wobble = (1 - fins) * 0.12 + (1 - pitchS) * 0.1 + (1 - this.ratio('controls')) * 0.08;
     // damaged wings flex: the structure cannot take the same G, so the jet turns slower even at the stick stops

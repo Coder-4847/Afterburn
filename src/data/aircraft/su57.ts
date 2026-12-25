@@ -30,8 +30,8 @@ export const SU57: AircraftDef = {
     length: L, shapeN: 2.6,
     // [z, half width, half height above, y centre, half height below, top exponent, bottom exponent, widest point above centre]
     sections: [
-      [0, 0, 0, -0.05, 0, 1.8], [m(0.8), 0.3, 0.2, -0.05, 0.22, 1.7, 2.1, -0.04], [m(2.6), 0.78, 0.34, -0.04, 0.36, 1.6, 2.0, -0.07],
-      [m(4.6), 1.2, 0.46, -0.03, 0.42, 1.6, 2.2, -0.08], [m(7.0), 1.55, 0.54, 0, 0.5, 1.8, 2.6, -0.06], [m(9.5), 1.8, 0.56, 0, 0.52, 2.2, 3.0, -0.04],
+      [0, 0, 0, -0.21, 0, 1.8], [m(0.8), 0.3, 0.2, -0.183, 0.22, 1.7, 2.1, -0.04], [m(2.6), 0.78, 0.34, -0.117, 0.36, 1.6, 2.0, -0.07],
+      [m(4.6), 1.2, 0.46, -0.056, 0.42, 1.6, 2.2, -0.08], [m(7.0), 1.55, 0.54, 0, 0.5, 1.8, 2.6, -0.06], [m(9.5), 1.8, 0.56, 0, 0.52, 2.2, 3.0, -0.04],
       [m(12.5), 1.9, 0.52, 0, 0.5, 2.6, 3.2], [m(15.5), 1.4, 0.5, 0, 0.48, 2.6, 3.0], [m(18.0), 0.9, 0.46, 0, 0.44, 2.6, 3.0], [1, 0.6, 0.4, 0, 0.38, 2.6, 2.8],
     ],
     pods: [
@@ -49,7 +49,7 @@ export const SU57: AircraftDef = {
     engines: 2, engineSpacing: 1.2, nozzleRadius: 0.58, vectoringNozzles: true, nozzleZ: m(19.4),
     canopyZ: m(3.9), canopyLen: 3.7, canopyW: 0.5, canopyH: 0.5,
     airbrake: true, airbrakeAt: [13.0, 1.6, 0.45],
-    features: { chines: true, irst: true, radome: 0.07, bay: [m(7.5), m(12.5), 0.5], spine: [m(7.8), m(14), 0.5, 0.2], hook: 0.88, sting: true },
+    features: { chines: true, irst: true, radome: 0.095, radomeTint: 0.86, bay: [m(7.5), m(12.5), 0.5], spine: [m(7.8), m(14), 0.5, 0.2], hook: 0.88, sting: true },
     details: [
       ...noseKit(1.8, 0.44),
       ...blades(9.0, 0.56, 9.6, -0.52),

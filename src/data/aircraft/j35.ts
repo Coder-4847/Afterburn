@@ -30,8 +30,8 @@ export const J35: AircraftDef = {
     length: L, shapeN: 2.6,
     // [z, half width, half height above, y centre, half height below, top exponent, bottom exponent, widest point above centre]
     sections: [
-      [0, 0, 0, -0.05, 0, 1.8], [m(0.7), 0.28, 0.18, -0.05, 0.2, 1.7, 2.1, -0.04], [m(2.2), 0.66, 0.32, -0.04, 0.34, 1.6, 2.0, -0.07], [m(4.0), 0.98, 0.44, -0.03, 0.42, 1.7, 2.2, -0.08],
-      [m(6.0), 1.28, 0.52, 0, 0.48, 1.9, 2.6, -0.06], [m(8.5), 1.42, 0.54, 0, 0.5, 2.3, 3.0], [m(11.5), 1.46, 0.52, 0, 0.48, 2.6, 3.2],
+      [0, 0, 0, -0.17, 0, 1.8], [m(0.7), 0.28, 0.18, -0.152, 0.2, 1.7, 2.1, -0.04], [m(2.2), 0.66, 0.32, -0.106, 0.34, 1.6, 2.0, -0.07], [m(4.0), 0.98, 0.44, -0.06, 0.42, 1.7, 2.2, -0.08],
+      [m(6.0), 1.28, 0.52, -0.001, 0.48, 1.9, 2.6, -0.06], [m(8.5), 1.42, 0.54, 0, 0.5, 2.3, 3.0], [m(11.5), 1.46, 0.52, 0, 0.48, 2.6, 3.2],
       [m(14.5), 1.28, 0.48, 0, 0.45, 2.6, 3.1], [1, 1.04, 0.44, 0, 0.4, 2.6, 3.0],
     ],
     pods: [
@@ -46,7 +46,7 @@ export const J35: AircraftDef = {
     fins: [{ x: 1.2, zRoot: m(11.7), rootChord: 3.8, tipChord: 1.5, height: 2.2, sweep: 1.9, cant: 0.43, y: 0.5 }],
     intakes: [{ x: 1.0, y: -0.12, zFrac: m(5.6), w: 0.85, h: 1.0, len: 3.2, n: 3.2, toe: 0.15 }],
     engines: 2, engineSpacing: 0.85, nozzleRadius: 0.52, canopyZ: m(3.2), canopyLen: 3.1, canopyW: 0.48, canopyH: 0.5,
-    features: { chines: true, radome: 0.07, bay: [m(6.5), m(11), 0.45], spine: [m(6.6), m(12.5), 0.45, 0.16], hook: 0.88, sting: false },
+    features: { chines: true, radome: 0.11, radomeTint: 0.84, bay: [m(6.5), m(11), 0.45], spine: [m(6.6), m(12.5), 0.45, 0.16], hook: 0.88, sting: false },
     details: [
       ...noseKit(1.6, 0.4),
       ...blades(7.5, 0.54, 8.2, -0.5),
