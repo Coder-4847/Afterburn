@@ -32,7 +32,7 @@ export const CAMPAIGN: MissionDef[] = [
       'Radar loses you below about 110 metres. Go in over the water, hit the radar, then finish the launchers while they are blind.',
       'Expect fighters once the first bomb falls.',
     ],
-    aircraft: 'fa18e', loadout: 'Strike', start: { x: -4700, z: 6300, alt: 380, hdg: 95 }, lives: 3, gunners: 'regular',
+    aircraft: 'fa18e', loadout: 'Strike', start: { x: -4700, z: 6300, alt: 380, hdg: 95 }, lives: 3, gunners: 'rookie',
     sets: {
       radar: { ids: ['radar'], x: 800, z: 4500, r: 500 },
       bravo: { ids: ['radar'], x: 5922, z: 4828, r: 300 },
@@ -80,7 +80,7 @@ export const CAMPAIGN: MissionDef[] = [
       'The canyon. Fly it from the west, below the rim, pass the waypoints and come out on top of the depot. One pass is enough: ammunition does the rest itself.',
       'You fly alone.',
     ],
-    aircraft: 'f35', loadout: 'Strike', start: { x: -6100, z: 760, alt: 260, hdg: 95, speed: 190 }, lives: 3, gunners: 'ace',
+    aircraft: 'f35', loadout: 'Strike', start: { x: -6100, z: 760, alt: 260, hdg: 95, speed: 190 }, lives: 3, gunners: 'regular',
     sets: { dump: { ids: ['ammo'], x: 5294, z: 1734, r: 120 }, trucks: { ids: ['truck'], x: 5327, z: 1666, r: 120 } },
     flights: [
       { id: 'chase', team: 'red', jets: ['j10c', 'j10c'], skill: 'regular', names: ['Lin', 'Han'], x: 7300, z: 3600, alt: 1300, hdg: 300 },
@@ -123,19 +123,19 @@ export const CAMPAIGN: MissionDef[] = [
   {
     id: 'cold-water', name: 'Cold Water', line: 'Up the gorge to break the dam', map: 'frostline', time: 'storm',
     brief: [
-      'The dam in the high gorge powers the Red radar network across the Alps. It is thick: it takes several bombs on the wall.',
+      'The dam in the high gorge powers the Red radar network across the Alps. It is thick: put two bombs on the same section of the wall.',
       'The gorge runs from the great lake to its foot. Fly it from the south-west, under the viaduct if you like, and pull up hard: the wall is ninety metres high and the mountain behind it is higher.',
       'Weather is bad. That helps you as much as them.',
     ],
     aircraft: 'rafale', loadout: 'Strike', start: { x: -2600, z: 1700, alt: 620, hdg: 60, speed: 190 }, lives: 4, gunners: 'regular',
-    sets: { dam: { ids: ['dam'], x: 3040, z: -4060, r: 260, team: 'red' }, depot: { ids: ['ammo'], x: 6194, z: 834, r: 150 } },
+    sets: { dam: { ids: ['dam'], x: 3040, z: -4085, r: 85, team: 'red' }, depot: { ids: ['ammo'], x: 6194, z: 834, r: 150 } },
     flights: [
       { id: 'wing', team: 'blue', jets: ['rafale'], skill: 'ace', names: ['Falcon'], x: -2760, z: 1850, alt: 650, hdg: 60, wing: true, loadout: 'Strike' },
       { id: 'guard', team: 'red', jets: ['j20', 'j35'], skill: ['regular', 'regular'], names: ['Zhao', 'Raven'], x: 4600, z: -7600, alt: 2300, hdg: 230 },
     ],
     stages: [
       { say: [['Falcon', 'On your wing. {orders} then 1 and I will drop on whatever you have picked.']], goals: [{ kind: 'reach', x: 1500, z: -1650, r: 520, below: 260, text: 'Enter the gorge from the lake' }] },
-      { say: [['AWACS', 'Two and a half kilometres to the wall. Pull up straight after release.']], goals: [{ kind: 'destroy', set: 'dam', count: 2, text: 'Breach the dam', hint: 'Each section takes three bombs. Land at Blue Bravo to rearm' }] },
+      { say: [['AWACS', 'Two and a half kilometres to the wall. Pull up straight after release.']], goals: [{ kind: 'destroy', set: 'dam', count: 1, text: 'Breach the dam', hint: '{weapon4} bombs, {cycleTarget} to pick a section. Two good hits on the same one break it' }] },
       { say: [['AWACS', 'It is going! Two stealth fighters over the ridge to the north. They want you for that.']], spawn: ['guard'], goals: [{ kind: 'kill', flight: 'guard', text: 'Fight off the guards' }] },
     ],
     bonus: [{ kind: 'noloss', text: 'Do not lose an aircraft' }, { kind: 'destroy', set: 'depot', count: 2, text: 'Hit the depot near Red Alpha too' }],
@@ -200,7 +200,7 @@ export const SCHOOL: MissionDef = {
     { say: [['Instructor', 'A drone is circling out there. {cycleTarget} selects it. Wait for the solid tone, then fire.']], goals: [{ kind: 'check', text: 'Shoot down a drone with a missile', hint: '{weapon1} heat-seeker, {cycleTarget} target, {fireMissile} fire', test: (p) => p.missileKills }] },
     { say: [['Instructor', 'When a missile chases you: flares, and turn hard across it.']], goals: [{ kind: 'check', text: 'Release flares three times', hint: '{flares} for heat-seekers, {chaff} for radar missiles', test: (p) => p.flares / 3 }] },
     { say: [['Instructor', 'Every jet has one trick. Try yours.']], goals: [{ kind: 'check', text: 'Fly your signature move', hint: 'Get some height, then {maneuver}', test: (p) => p.moves }] },
-    { say: [['Instructor', 'Ground targets are marked. The cross on the ground shows where a bomb would fall.']], goals: [{ kind: 'check', text: 'Hit something on the ground', hint: '{weapon4} bombs or {weapon3} rockets, {cycleTarget} to pick, {fireMissile} to release', test: (p) => p.groundKills }] },
+    { say: [['Instructor', 'Ground targets are marked. The cross on the ground shows where a bomb would fall.']], goals: [{ kind: 'check', text: 'Hit something on the ground', hint: '{weapon4} bombs, {cycleTarget} to pick. Inside 3 km, wait for the full ring, then {fireMissile}', test: (p) => p.groundKills }] },
     { say: [['Instructor', 'Last one. Gear down, come in shallow and slow, close the throttle over the runway, then brake.']], goals: [{ kind: 'land', text: 'Land and stop on a Blue runway', hint: 'Gear {gear}, under 300 km/h, sink gently, brakes {airbrake}' }] },
   ],
   bonus: [{ kind: 'noloss', text: 'Do not crash' }, { kind: 'time', seconds: 780, text: 'Finish within thirteen minutes' }],

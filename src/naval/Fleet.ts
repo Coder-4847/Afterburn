@@ -266,7 +266,7 @@ export class Fleet {
         continue;
       }
       // do not stack missiles on the same aircraft
-      if (this.combat.threats(tgt).length >= 1) {
+      if (tgt.clock - tgt.samAt < g.samGap || this.combat.threats(tgt).length >= 1) {
         s.samCool[i] = 3;
         continue;
       }

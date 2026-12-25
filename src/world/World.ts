@@ -375,6 +375,8 @@ export class World implements FlightEnv {
     this.vegetation?.dispose();
     this.structures.dispose();
     this.field.dispose();
+    this.terrain.dispose();
+    this.envScene.traverse((o) => (o as Mesh).geometry?.dispose());
     this.scene.traverse((o) => {
       const m = o as Mesh;
       m.geometry?.dispose();

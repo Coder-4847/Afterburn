@@ -249,7 +249,7 @@ export class GroundWar {
       if (!m.radar?.alive) continue;
       const tgt = nearestHostile(list, m.muzzle, g.samRange * (this.baseOnly ? 0.5 : 0.85), m.target.team);
       if (!tgt || tgt.pos.distanceTo(m.muzzle) < 700 || tgt.aircraft.flight.agl < SAM_FLOOR) continue;
-      if (this.combat.threats(tgt).length >= 1 || !this.combat.los(m.muzzle, tgt.pos)) continue;
+      if (tgt.clock - tgt.samAt < g.samGap || this.combat.threats(tgt).length >= 1 || !this.combat.los(m.muzzle, tgt.pos)) continue;
       _v.copy(tgt.pos).sub(m.muzzle).normalize();
       _v.y += 0.35;
       this.combat.launchSam(m.target, m.muzzle, _v, tgt, SITE_SAM);

@@ -302,6 +302,14 @@ vec3 nonPerturbedNormal = normal;`,
     return g;
   }
 
+  /** Free every level of detail that was built (not only the ones on screen) and the map textures. */
+  dispose(): void {
+    for (const c of this.chunks) for (const g of c.geoms) g?.dispose();
+    for (const k of ['height', 'normal', 'cover'] as const) this.tex[k].dispose();
+    (this.uniforms.uNoiseTex.value as Texture).dispose();
+    this.material.dispose();
+  }
+
   private setLod(c: Chunk, lod: number): void {
     let g = c.geoms[lod];
     if (!g) {

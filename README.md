@@ -86,7 +86,12 @@ You can land anywhere, but you can only be serviced **stopped on a Blue runway**
 countdown appears: **10 seconds** to refuel and rearm, **20 seconds** if there is damage to repair. Nothing can hurt you while the
 crew is working. Move off the runway and the countdown resets.
 
-Arcade mode also has terrain avoidance: **PULL UP** warns, then an auto pull-up takes over when impact is imminent.
+**PULL UP** warns when you are about to hit the ground. By default it only warns; Settings has an option that also pulls up for you when
+impact is imminent.
+
+**Bombs.** Pick group 4 and press the target key: in a mission the objective comes up first. A guided bomb (GBU-12, KAB-500L, LS-500J) needs the
+lock ring and then steers itself, coming down from above; guided bombs always leave the jet first. With only unguided ones left, there is no
+lock: put the falling cross on the target instead.
 
 ## Aircraft roster
 
@@ -142,7 +147,7 @@ Every map can be flown by day, at dawn, at sunset or in a storm.
 
 **Ground targets.** Buildings are solid and can be destroyed: hangars, fuel tanks (which set each other off), bridges, dams, factories, radars
 and ships at the quay. Each side has anti-aircraft guns and SAM sites. A SAM site needs its radar, and cannot see you below about 110 m:
-bomb the radar, or go in low. Warships are damaged by section (bow, midships, stern): guns fall silent, fires spread, and a ship hit hard
+bomb the radar, or go in low. SAMs come one at a time with a pause between launches, shorter at higher enemy skill. Warships are damaged by section (bow, midships, stern): guns fall silent, fires spread, and a ship hit hard
 enough amidships breaks in two.
 
 Terrain is generated per map from a seed (`src/world/generators`: `archipelago`, `desert`, `alpine`, `coast`), so a map is just a data file in

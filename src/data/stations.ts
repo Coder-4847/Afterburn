@@ -212,6 +212,16 @@ export function presetLoadout(arm: Armament, preset: PresetName): (string | null
         };
         swap('rocket', [arm.rocket]);
         swap('bomb', [arm.guided, arm.dumb]);
+        // still no bomb: the jet is at its weight limit. Leave spare radar missiles and rocket pods at home until one fits.
+        const count = (k: string): number => items.filter((x) => x && STORES[x].kind === k).length;
+        const kindAt = (i: number): string => (items[i] ? STORES[items[i]!].kind : '');
+        while (count('bomb') === 0) {
+          let i = items.findIndex((_, n) => kindAt(n) === 'radar' && count('radar') > 1);
+          if (i < 0) i = items.findIndex((_, n) => kindAt(n) === 'rocket' && count('rocket') > 1);
+          if (i < 0) break;
+          items[i] = null;
+          swap('bomb', [arm.guided, arm.dumb]);
+        }
         payload = payloadOf(items);
       }
       break;

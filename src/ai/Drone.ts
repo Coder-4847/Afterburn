@@ -30,6 +30,8 @@ const _v = new Vector3();
  */
 export class DroneBrain implements Brain {
   hostile = false;
+  /** Flight school: flies its circle and lets itself be hit. */
+  docile = false;
   private aim = new MouseAim();
   private cmd = { pitch: 0, roll: 0, yaw: 0 };
   private threat: TerrainThreat = { time: Infinity };
@@ -69,7 +71,7 @@ export class DroneBrain implements Brain {
     this.scanT -= dt;
 
     // ---- threat awareness ----
-    const threats = this.combat.threats(f).filter((t) => t.eta < 9);
+    const threats = this.docile ? [] : this.combat.threats(f).filter((t) => t.eta < 9);
     if (threats.length > 0) {
       const th = threats[0];
       if (this.evade <= 0) this.evadeSide = Math.random() < 0.5 ? -1 : 1;

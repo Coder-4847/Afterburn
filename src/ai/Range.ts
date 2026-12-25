@@ -58,6 +58,8 @@ export class TrainingRange {
   private dummies: AirDummy[] = [];
   private ground: GroundTarget[] = [];
   hostile = false;
+  /** Drones that neither dodge nor use flares (flight school). */
+  docile = false;
 
   constructor(private combat: Combat, private scene: Scene, private smoke: ParticleSystem) {}
 
@@ -143,6 +145,7 @@ export class TrainingRange {
     f.mountVisuals();
     const brain = new DroneBrain(this.combat, opts);
     brain.hostile = this.hostile;
+    brain.docile = this.docile;
     f.brain = brain;
     this.combat.addFighter(f);
     const slot: DroneSlot = { fighter: f, brain, opts, trail: new TrailEmitter(this.smoke) };

@@ -83,6 +83,8 @@ export class Fighter implements Target, Attacker {
   hooks: FighterHooks | null = null;
   state: 'alive' | 'wreck' | 'dead' = 'alive';
   respawn = 0;
+  /** When (on `clock`) a ship or ground battery last fired a missile at this aircraft. */
+  samAt = -99;
   stats: Stats = { kills: 0, assists: 0, deaths: 0, shots: 0, hits: 0, damage: 0 };
   clock = 0;
   recent = new Map<number, { who: Attacker; dmg: number; t: number }>();

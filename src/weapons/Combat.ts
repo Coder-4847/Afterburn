@@ -283,8 +283,8 @@ export class Combat implements FighterHooks {
     return all.filter((t) => (t.kind === 'ground') === ground && t.pos.distanceToSquared(f.pos) < 22000 * 22000);
   }
 
-  /** Tab: next target by distance in front of us. */
-  cycleTarget(f: Fighter): void {
+  /** Tab: next target by distance in front of us, the ones in `first` (mission objectives) before all others. */
+  cycleTarget(f: Fighter, first: Target[] = []): void {
     const fl = f.aircraft.flight;
     fl.forward(_v1);
     const all = this.candidates(f)
@@ -292,9 +292,9 @@ export class Combat implements FighterHooks {
         _v2.copy(t.pos).sub(fl.pos);
         const d = _v2.length();
         const ang = Math.acos(clamp(_v1.dot(_v2) / (d || 1), -1, 1));
-        return { t, d, ang };
+        return { t, d, ang, k: first.includes(t) ? 0 : 1 };
       })
-      .sort((a, b) => a.d - b.d);
+      .sort((a, b) => a.k - b.k || a.d - b.d);
     // prefer what is in front of us, but with nothing there pick the nearest anywhere (the HUD arrow then shows where it is)
     const front = all.filter((c) => c.ang < 100 * DEG);
     const list = front.length ? front : all;
@@ -350,6 +350,7 @@ export class Combat implements FighterHooks {
 
   /** A surface-to-air missile from a ship. Flares / chaff work on it like on any other. */
   launchSam(owner: Attacker, pos: Vector3, dir: Vector3, target: Target, def: MissileDef): void {
+    if ('samAt' in target) (target as Fighter).samAt = (target as Fighter).clock;
     const v = dir.clone().normalize().multiplyScalar(70);
     const m: Missile = {
       id: missileIds++, def, owner, target, decoy: null, pos: pos.clone(), prev: pos.clone(), vel: v, speed: 70, age: 0,
@@ -767,7 +768,16 @@ export class Combat implements FighterHooks {
       b.vel.y -= GRAVITY * dt;
       if (b.target && b.target.alive && b.def.guided) {
         // fins steer the bomb toward the designated point, within a limited turn rate
-        _v1.copy(b.target.pos).sub(b.pos).normalize().multiplyScalar(b.vel.length());
+        // it stays high and comes down on the target from above, so a ridge in front does not swallow it
+        _v1.copy(b.target.pos).sub(b.pos);
+        const flat = Math.hypot(_v1.x, _v1.z);
+        if (flat > 280) {
+          const k = 280 / flat;
+          _v1.x *= k;
+          _v1.z *= k;
+          _v1.y = Math.min(0, b.target.pos.y + (flat - 280) * 0.75 - b.pos.y);
+        }
+        _v1.normalize().multiplyScalar(b.vel.length());
         _v1.sub(b.vel);
         const l = _v1.length();
         if (l > 1e-3) b.vel.addScaledVector(_v1, Math.min(1, (45 * dt) / l));
@@ -1026,7 +1036,7 @@ export class Combat implements FighterHooks {
   }
 
   /** Missiles in the air right now (replay recorder). */
-  get liveMissiles(): readonly { id: number; pos: Vector3; vel: Vector3 }[] {
+  get liveMissiles(): readonly { id: number; pos: Vector3; vel: Vector3; owner: Attacker | null }[] {
     return this.missiles;
   }
 

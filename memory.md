@@ -396,6 +396,19 @@ importing and appending it in `index.ts`.
     - Fixed: a first frame timestamp older than `lastTime` gave a negative dt and a black hangar.
     - Checked headless: every mission start to win, loss by lives and by `keep`, AI battles on all five maps, SAM rules, destruction, part loss on the new jets, carrier, replay, mocked gamepad. `explodeFighter` skips kill and life bookkeeping: use `crashFighter` in tests. Triangles 0.3-1.9 M.
 
+22. **Play-test round** (2026-12-25), after the user reported a massive black box in the middle of the picture. What changed:
+    - **Black box:** the engine flame shader called `pow()` on slightly negative numbers. That is undefined in GLSL: real GPUs may return NaN, SwiftShader does not, so
+      no headless screenshot ever showed it. Bloom then spread a dozen NaN pixels over the whole frame. Fixed in `aircraft/Afterburner.ts`; `render/PostFX.ts` `guard()` and
+      `CloudPass` also drop NaN, infinite and negative pixels so one bad pixel can never spread again. Reproduced only with emulated strict maths, not on the user's GPU.
+    - **How to test for it:** patch `shaderSource` so `pow/sqrt/log2/normalize` return NaN for undefined input, render, read back the half-float target and count bad pixels.
+    - **SAMs:** at least `samGap` seconds (`weapons/gunnery.ts`) between launches at the same jet; Canyon Run used to kill the test pilot three times.
+    - **Bombs:** the F-16 (flight school) carried none in Balanced; `presetLoadout` now drops spare missiles until one fits. Guided bombs release first, only they show a lock, and
+      they glide in from above instead of flying straight into a ridge. Tab offers mission targets first. AWACS says where to rearm when the bombs are gone.
+    - **Missions:** school drones do not dodge and the school tops up weapons; Cold Water needs one breached section, and only the exposed ones count (the end sections are inside
+      the rock); Cold Water and Blind Spot gunners one level easier; stopping anywhere on a home airfield counts as landed.
+    - **Leak:** every map change kept about 16 MB of terrain textures and unused LOD meshes (`Terrain.dispose`).
+    - **Bot:** a script that flies missions with the real inputs won all eight missions in Arcade and three of them in Standard/Realistic. Results vary from run to run; it often loses one to three jets.
+
 ---
 
 ## 8. Known limitations and ideas for later
@@ -408,7 +421,7 @@ importing and appending it in `index.ts`.
 - The carrier catapult run points toward the central island chain on Cobalt Sea (about 2.3 km of clear water ahead); if it feels
   tight, nudge the carrier sites or the middle island in `cobalt.ts`.
 - No multiplayer. Campaign progress, settings and loadouts live in localStorage only.
-- **Never judged by a human (changes 19-21):** frame rate and feel on a real GPU, how anything sounds, mission difficulty (tests force-completed the goals), a physical gamepad (only a mocked one).
+- **Never judged by a human (changes 19-21):** frame rate and feel on a real GPU, how anything sounds, mission difficulty (a scripted bot has flown them, change 22), a physical gamepad (only a mocked one).
 - Deploy status: the Pages run for `20c7338` completed with success and the live site served the new bundle. To check any later push:
   `curl -s "https://api.github.com/repos/Coder-4847/Afterburn/actions/runs?per_page=2"` (the `gh` CLI is not installed here), then compare the `assets/index-*.js` name in `curl -s https://coder-4847.github.io/Afterburn/` with `dist/assets`.
 - Not yet judged by a human playtest (change 16 and 12-15 were verified by scripted sims and screenshots): rudder strength, Elite difficulty, landing forgiveness, the 1.8x maps, and how the cockpit panel sits on very wide or very narrow windows.

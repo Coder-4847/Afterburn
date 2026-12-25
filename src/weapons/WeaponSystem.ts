@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { STORES, gunProfile, type MissileDef, type WeaponKind } from '../data/weapons';
+import { STORES, gunProfile, type BombDef, type MissileDef, type WeaponKind } from '../data/weapons';
 import { DEG } from '../core/math';
 import type { Fighter } from './Fighter';
 import type { Target } from './types';
@@ -98,7 +98,9 @@ export class WeaponSystem {
       const side = Math.sign(st[i].x) || 0;
       // prefer the side we did not fire last, then outboard stations first
       const sidePenalty = side === (this.flip ? 1 : -1) ? 0 : 5;
-      const score = sidePenalty - Math.abs(st[i].x) * 0.1;
+      // guided bombs go first, so a lock always means the next bomb will follow it
+      const guided = kind === 'bomb' && (STORES[id] as BombDef).guided ? -100 : 0;
+      const score = guided + sidePenalty - Math.abs(st[i].x) * 0.1;
       if (score < bestScore) {
         bestScore = score;
         best = i;
@@ -181,7 +183,10 @@ export class WeaponSystem {
         lockTime = m.lockTime;
       }
     } else if (k === 'bomb') {
-      visible = t.kind === 'ground' && dist < 14000;
+      const next = this.nextStation('bomb');
+      visible = t.kind === 'ground' && dist < 14000 && next >= 0 && (STORES[this.items[next]!] as BombDef).guided;
+      // no guided bomb left: the lock must not linger on the sight
+      if (!visible) L.progress = 0;
       lockTime = 0.5;
     } else {
       visible = false;

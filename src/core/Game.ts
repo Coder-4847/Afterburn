@@ -25,7 +25,7 @@ import { cameraFor } from '../aircraft/AircraftDef';
 import { TrailEmitter } from '../aircraft/Trails';
 import { getAircraft } from '../data/aircraft';
 import { DIFFICULTIES } from '../data/difficulty';
-import { GRAVITY, STORES } from '../data/weapons';
+import { GRAVITY, STORES, type WeaponKind } from '../data/weapons';
 import { MAPS, mapIdFor } from '../data/maps';
 import { AIM, FLIGHT, TERRAIN_ASSIST, WORLD_BOUNDARY } from '../data/tuning';
 import { MouseAim } from '../flight/MouseAim';
@@ -402,6 +402,7 @@ export class Game {
     });
     this.groundWar.baseOnly = mode === 'tdm' || mode === 'elimination';
     if (def) this.buildMission(def);
+    this.range.docile = false;
     if (mode === 'training') this.range.build(s.drones === 'hostile', this.world.map);
     else if (mode === 'tdm' || mode === 'elimination' || mode === 'carrier') {
       this.skirmish = new Skirmish(this.combat, this.world.scene, this.smoke, this.world.map, s.aiSkill, this.fighter);
@@ -430,6 +431,7 @@ export class Game {
   }
 
   private buildMission(def: MissionDef): void {
+    this.range.docile = !!def.range;
     if (def.range) this.range.build(false, this.world.map);
     const sk = new Skirmish(this.combat, this.world.scene, this.smoke, this.world.map, 'mixed', this.fighter);
     sk.setFleet(this.fleet);
@@ -447,12 +449,19 @@ export class Game {
       sites: this.groundWar!.targets,
       probe: this.probe,
       groundAt: this.groundAt,
-      landed: () => this.onStrip,
+      landed: () => this.onStrip || this.stoppedAtHome(),
       strips: this.world.map.airstrips.filter((a) => a.team === 'blue').map((a) => ({ x: a.x, z: a.z, y: a.elevation, name: a.name })),
       say: (who, text) => this.radio(who, text),
       onStage: (first) => { if (!first) this.audio.chime(); },
     });
     this.respawn();
+  }
+
+  /** Down and stopped on a friendly airfield: rolling off the edge of the runway still counts as landed. */
+  private stoppedAtHome(): boolean {
+    const f = this.player.flight;
+    if (!this.fighter.alive || !f.grounded || f.speed > 6) return false;
+    return this.world.map.airstrips.some((a) => a.team === 'blue' && Math.hypot(a.x - f.pos.x, a.z - f.pos.z) < a.length / 2 + 500);
   }
 
   private missionLives = 0;
@@ -464,6 +473,43 @@ export class Game {
     f.loadout.items = presetLoadout(f.loadout.arm, def.loadout);
     f.weapons.rearm();
     f.mountVisuals();
+  }
+
+  /** Flight school never runs dry: whatever the lesson needs is topped up in the air. */
+  private schoolSupply(): void {
+    const f = this.fighter;
+    const w = f.weapons;
+    const out = (k: WeaponKind): boolean => w.remaining(k) === 0 && f.loadout.items.some((id) => id && STORES[id].kind === k);
+    if (!f.alive || !(out('ir') || out('bomb') || w.gunAmmo < 60 || w.flares < 3)) return;
+    if (this.combat.liveMissiles.some((m) => m.owner === f)) return; // let the last one arrive first
+    const g = w.group;
+    const t = w.target;
+    w.rearm();
+    w.selectGroup(g);
+    w.target = t;
+    f.mountVisuals();
+    this.radio('Instructor', 'I have filled you up again. Take your time.');
+  }
+
+  private emptyTold = false;
+
+  /** Out of bombs with ground targets still standing: say where to get more. */
+  private adviseRearm(): void {
+    const w = this.fighter.weapons;
+    const left = w.remaining('bomb') + w.remaining('rocket');
+    if (left > 0 || !this.fighter.alive) {
+      this.emptyTold = false;
+      return;
+    }
+    if (this.emptyTold || !this.mission!.targets().some((t) => t.kind !== 'air')) return;
+    // a jet that never carried any (a fighter escort) has nothing to fetch
+    const carries = this.fighter.loadout.items.some((id) => id && (STORES[id].kind === 'bomb' || STORES[id].kind === 'rocket'));
+    if (!carries) return;
+    this.emptyTold = true;
+    const p = this.fighter.pos;
+    const s = this.world.map.airstrips.filter((a) => a.team === 'blue').sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+    const where = this.fleet ? 'on the carrier and stop on the deck' : `at ${s?.name ?? 'base'} and stop on the runway`;
+    this.radio('AWACS', `You are out of bombs. Land ${where}: ten seconds and you are loaded again.`);
   }
 
   private radio(who: string, text: string): void {
@@ -540,7 +586,7 @@ export class Game {
       case 'masterVolume': this.audio.setVolume(s.masterVolume); break;
       case 'musicVolume': this.audio.setMusicVolume(s.musicVolume); break;
       case 'drones':
-        this.range?.setHostile(s.drones === 'hostile');
+        if (this.mode === 'training') this.range?.setHostile(s.drones === 'hostile');
         if (this.mode === 'training') this.groundWar?.setActive(s.drones === 'hostile');
         break;
       default: break;
@@ -1516,7 +1562,11 @@ export class Game {
 
   private updateMission(dt: number): void {
     const m = this.mission!;
-    if (!m.over) m.update(dt);
+    if (!m.over) {
+      m.update(dt);
+      if (m.def.range) this.schoolSupply();
+      else this.adviseRearm();
+    }
     else if (this.state !== 'results' && (this.overT < 1.6 ? this.finalKill(dt) && false : (this.overT += dt) > (m.won ? 5 : 3))) this.endMission();
   }
 
@@ -1702,7 +1752,7 @@ export class Game {
       }
     }
     if (inp.pressed('cycleTarget')) {
-      this.combat.cycleTarget(fg);
+      this.combat.cycleTarget(fg, this.mission?.targets());
       this.say(w.target ? `TARGET  ${w.target.name.toUpperCase()}` : 'NO TARGETS IN VIEW', 1.4);
     }
     if (inp.pressed('lockTarget')) {
@@ -2164,7 +2214,8 @@ export class Game {
 
     for (let i = 0; i < 4; i++) this.hudGroups[i].count = w.remaining(GROUPS[i]);
     let storeName = '';
-    for (const id of w.items) if (id && STORES[id].kind === kind) { storeName = STORES[id].name; break; }
+    const next = w.items[w.nextStation(kind)];
+    if (next) storeName = STORES[next].name;
 
     for (let i = 0; i < dm.modules.length; i++) {
       this.hudModules[i].ratio = dm.ratio(dm.modules[i].id);
